@@ -1,13 +1,25 @@
-"""The subscription seam.
+"""Who may download what, and how much.
 
-Right now nothing is charged and every allowed user gets the same treatment.
-When you decide to sell access, this is the only file that has to change:
-set `plan` on the user's row (and `plan_expires_at`), and the checks below
-start doing real work. No payment code is included on purpose - it is not
-built yet, so the bot does not pretend it is.
+Free tier: FREE_DAILY_LIMIT downloads a day, capped at FREE_MAX_HEIGHT pixels.
+Watching one rewarded ad buys UNLOCK_BONUS_DOWNLOADS more for UNLOCK_HOURS
+hours (the window lives on the user row, keyed by Telegram id, so it cannot
+be shared). The bot is never locked: without the bonus the user still gets
+the normal daily allowance, commands, and the offer.
 """
 
+from datetime import datetime, timezone
+
 import config
+
+
+def _parse(ts: str | None) -> datetime | None:
+    if not ts:
+        return None
+    try:
+        dt = datetime.fromisoformat(ts)
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
 def plan_of(user: dict | None) -> str:
@@ -17,22 +29,54 @@ def plan_of(user: dict | None) -> str:
     return plan if plan in config.PLAN_DAILY_LIMIT else config.DEFAULT_PLAN
 
 
-def daily_limit(plan: str) -> int:
+def unlocked_until(user: dict | None) -> datetime | None:
+    """End of the rewarded-ad window, if it is still running."""
+    dt = _parse((user or {}).get("access_until"))
+    if dt and dt > datetime.now(timezone.utc):
+        return dt
+    return None
+
+
+def is_unlocked(user: dict | None) -> bool:
+    return unlocked_until(user) is not None
+
+
+def daily_limit(user: dict | None) -> int:
     """0 means unlimited."""
-    return config.PLAN_DAILY_LIMIT.get(plan, 0)
+    plan = plan_of(user)
+    limit = config.PLAN_DAILY_LIMIT.get(plan, 0)
+    if plan == "free" and is_unlocked(user):
+        limit = (limit or config.FREE_DAILY_LIMIT) + config.UNLOCK_BONUS_DOWNLOADS
+    return limit
+
+
+def max_height(user: dict | None) -> int:
+    """Highest resolution this user may ask for."""
+    plan = plan_of(user)
+    if plan == "free":
+        return config.FREE_MAX_HEIGHT
+    return 4320
+
+
+def status(user: dict | None, used_today: int) -> dict:
+    limit = daily_limit(user)
+    remaining = max(0, limit - used_today) if limit else 10 ** 6
+    until = unlocked_until(user)
+    return {
+        "plan": plan_of(user),
+        "limit": limit,
+        "used": used_today,
+        "remaining": remaining,
+        "max_height": max_height(user),
+        "unlocked_until": until.isoformat(timespec="seconds") if until else None,
+        "can_download": remaining > 0,
+        "can_unlock": until is None,
+    }
 
 
 def check(user: dict | None, used_today: int) -> tuple[bool, str | None]:
     """Return (allowed, reason). Reason is Arabic, shown to the user."""
-    plan = plan_of(user)
-    limit = daily_limit(plan)
-
-    # --- future subscription gate -------------------------------------
-    # if plan == "free" and used_today >= config.FREE_TRIAL_DOWNLOADS:
-    #     return False, "خلصت حصتك المجانية النهاردة. اشترك في الخطة المدفوعة عشان تكمّل."
-    # if user and user.get("plan_expires_at") and expired(user["plan_expires_at"]):
-    #     return False, "اشتراكك خلص. جرّد الاشتراك عشان تكمّل."
-
-    if limit and used_today >= limit:
-        return False, f"وصلت لحد النهاردة ({limit} فيديو). جرّب تاني بكرة."
-    return True, None
+    st = status(user, used_today)
+    if st["can_download"]:
+        return True, None
+    return False, "cap"

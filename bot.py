@@ -8,6 +8,7 @@ One process, two jobs:
 Run: BOT_TOKEN=... ALLOWED_USER_IDS=123 python bot.py
 """
 
+import json
 import logging
 import os
 import re
@@ -16,13 +17,16 @@ import shutil
 import sys
 import threading
 import time
+from datetime import datetime
+from urllib.parse import urlsplit
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import config
 import downloader
 import strings
-from entitlement import check as entitlement_check, plan_of
+import webapp
+from entitlement import check as entitlement_check, plan_of, status as plan_status
 from store import Store
 from telegram_api import Telegram, TelegramError
 
@@ -96,6 +100,86 @@ class Bot:
         self.store.touch_user(uid, None, config.DEFAULT_PLAN)
         log.info("bot paired to telegram id %s", uid)
         self._quiet(self.tg.send_message, chat_id, strings.OWNER_CLAIMED)
+
+    # -- free tier, rewarded ad, plan, admin ------------------------------
+    def register_menu_button(self):
+        """Point the chat menu button at the unlock mini app."""
+        if not config.PUBLIC_URL:
+            log.info("PUBLIC_URL is empty; menu button left alone")
+            return
+        try:
+            self.tg.call(
+                "setChatMenuButton",
+                {
+                    "menu_button": {
+                        "type": "web_app",
+                        "text": strings.MENU_BUTTON_TEXT,
+                        "web_app": {"url": config.PUBLIC_URL + "/unlock"},
+                    }
+                },
+            )
+            log.info("menu button set to %s/unlock", config.PUBLIC_URL)
+        except TelegramError as exc:
+            log.warning("could not set the menu button: %s", exc)
+
+    def offer_unlock(self, chat_id: int, uid: int, used_today: int, reply_to=None):
+        """Tell the user the cap is hit and, when possible, offer the ad."""
+        st = plan_status(self.store.get_user(uid), used_today)
+        if not (config.PUBLIC_URL and st["can_unlock"]):
+            self._quiet(
+                self.tg.send_message,
+                chat_id,
+                strings.CAP_NO_OFFER.format(limit=st["limit"]),
+                reply_to,
+            )
+            return
+        token = secrets.token_urlsafe(24)
+        self.store.create_session(uid, token, config.UNLOCK_SESSION_TTL_SEC)
+        url = f"{config.PUBLIC_URL}/unlock?s={token}"
+        markup = {
+            "inline_keyboard": [[{"text": strings.UNLOCK_BTN, "web_app": {"url": url}}]]
+        }
+        self._quiet(
+            self.tg.send_message,
+            chat_id,
+            strings.CAP_MESSAGE.format(limit=st["limit"]),
+            reply_to,
+            markup,
+        )
+
+    def on_plan(self, chat_id: int, uid: int):
+        st = plan_status(self.store.get_user(uid), self.store.count_today(uid))
+        body = strings.PLAN_LINE.format(
+            plan=st["plan"], used=st["used"], limit=st["limit"], height=st["max_height"]
+        )
+        if st["unlocked_until"]:
+            body += strings.PLAN_UNLOCKED.format(
+                until=st["unlocked_until"][:16].replace("T", " ")
+            )
+        elif st["remaining"] <= 0 and st["can_unlock"]:
+            body += strings.PLAN_NO_MORE_TODAY
+        self._quiet(self.tg.send_message, chat_id, body)
+
+    def on_admin(self, chat_id: int, uid: int):
+        if uid not in config.ADMIN_IDS:
+            self._quiet(self.tg.send_message, chat_id, strings.NOT_ADMIN)
+            return
+        stats = self.store.admin_stats()
+        body = strings.ADMIN_HEADER.format(**stats)
+        rows = self.store.admin_recent_users(8)
+        if rows:
+            body += "\n\nآخر المستخدمين:\n" + "\n".join(
+                strings.ADMIN_USER_ROW.format(
+                    uid=r["telegram_id"],
+                    name=("@" + r["username"]) if r["username"] else "—",
+                    downloads=r["ok_downloads"],
+                    unlocks=r["unlocks"],
+                )
+                for r in rows
+            )
+        else:
+            body += "\n\n" + strings.ADMIN_NO_USERS
+        self._quiet(self.tg.send_message, chat_id, body)
 
     def _quiet(self, fn, *args, **kwargs):
         try:
@@ -205,6 +289,10 @@ class Bot:
                 plan=plan_of(user),
             )
             self._quiet(self.tg.send_message, chat_id, body)
+        elif command == "/plan":
+            self.on_plan(chat_id, uid)
+        elif command == "/admin":
+            self.on_admin(chat_id, uid)
         elif command == "/cancel":
             state = self.state(uid)
             if state.busy:
@@ -289,12 +377,15 @@ class Bot:
         workdir = os.path.join(config.DATA_DIR, "tmp", f"{uid}-{int(started)}")
         path = None
         try:
-            allowed, reason = entitlement_check(
-                self.store.get_user(uid), self.store.count_today(uid)
-            )
+            user = self.store.get_user(uid)
+            used_today = self.store.count_today(uid)
+            allowed, _reason = entitlement_check(user, used_today)
             if not allowed:
-                self._quiet(self.tg.send_message, chat_id, reason or "مش مسموح.")
+                self.offer_unlock(chat_id, uid, used_today)
                 return
+            cap = plan_status(user, used_today)["max_height"]
+            if height and height > cap:
+                height = cap
 
             progress_id = self._send(chat_id, strings.QUEUED)
             info = downloader.probe(url, config.COOKIES_FILE)
@@ -543,30 +634,100 @@ class Bot:
 
 
 # ---------------------------------------------------------------- web server
-class HealthHandler(BaseHTTPRequestHandler):
+WEB = {"store": None, "tg": None}
+
+
+class AppHandler(BaseHTTPRequestHandler):
+    """Health check, the unlock page, and the two unlock endpoints."""
+
     server_version = "tgbot"
+    protocol_version = "HTTP/1.1"
+
+    def _send(self, code, body, ctype="text/plain; charset=utf-8"):
+        data = body.encode("utf-8") if isinstance(body, str) else body
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(data)
 
     def do_GET(self):  # noqa: N802
-        body = b"ok"
-        self.send_response(200)
-        self.send_header("Content-Type", "text/plain; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        path = urlsplit(self.path).path
+        if path in ("/health", "/"):
+            return self._send(200, "ok")
+        if path == "/unlock":
+            return self._send(
+                200, webapp.page_html(config.ADSGRAM_BLOCK_ID), "text/html; charset=utf-8"
+            )
+        return self._send(404, "not found")
 
     do_HEAD = do_GET
+
+    def do_POST(self):  # noqa: N802
+        path = urlsplit(self.path).path
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            raw = self.rfile.read(length) if length else b"{}"
+            body = json.loads(raw.decode("utf-8") or "{}")
+        except Exception:
+            return self._send(
+                400, json.dumps({"ok": False, "error": "bad body"}), "application/json"
+            )
+        init_data = str(body.get("init_data") or "")
+        session = str(body.get("session") or "")
+        try:
+            if path == "/api/unlock/start":
+                result = webapp.begin(WEB["store"], init_data, session, config.BOT_TOKEN)
+                return self._send(200, json.dumps(result), "application/json")
+            if path == "/api/unlock/complete":
+                result = webapp.complete(WEB["store"], init_data, session, config.BOT_TOKEN)
+                self._notify(result["uid"], result["access_until"])
+                return self._send(
+                    200,
+                    json.dumps({"ok": True, "access_until": result["access_until"]}),
+                    "application/json",
+                )
+            return self._send(
+                404, json.dumps({"ok": False, "error": "not found"}), "application/json"
+            )
+        except webapp.InitDataError as exc:
+            log.warning("unlock refused on %s: %s", path, exc)
+            return self._send(
+                403, json.dumps({"ok": False, "error": str(exc)}), "application/json"
+            )
+        except Exception:
+            log.exception("unlock endpoint failed")
+            return self._send(
+                500, json.dumps({"ok": False, "error": "server error"}), "application/json"
+            )
+
+    def _notify(self, uid: int, until_iso: str):
+        tg = WEB["tg"]
+        if not tg:
+            return
+        try:
+            when = datetime.fromisoformat(until_iso).astimezone().strftime("%Y-%m-%d %H:%M")
+        except ValueError:
+            when = until_iso
+        try:
+            tg.send_message(uid, strings.UNLOCK_CONFIRMED.format(until=when))
+        except TelegramError as exc:
+            log.warning("could not send unlock confirmation: %s", exc)
 
     def log_message(self, *_args):
         return
 
 
-def start_health_server():
+def start_web_server(store: Store, tg: Telegram):
+    WEB["store"] = store
+    WEB["tg"] = tg
     try:
-        httpd = ThreadingHTTPServer((config.HEALTH_HOST, config.PORT), HealthHandler)
+        httpd = ThreadingHTTPServer((config.HEALTH_HOST, config.PORT), AppHandler)
     except OSError as exc:
-        log.warning("health server could not start on port %s: %s", config.PORT, exc)
+        log.warning("web server could not start on port %s: %s", config.PORT, exc)
         return
-    thread = threading.Thread(target=httpd.serve_forever, name="health", daemon=True)
+    thread = threading.Thread(target=httpd.serve_forever, name="web", daemon=True)
     thread.start()
     log.info("health endpoint listening on %s:%s", config.HEALTH_HOST, config.PORT)
 
@@ -596,7 +757,6 @@ def main() -> int:
         return 2
     os.makedirs(config.DATA_DIR, exist_ok=True)
     cleanup_tmp()
-    start_health_server()
 
     tg = Telegram(config.BOT_TOKEN, config.API_BASE)
     try:
@@ -607,6 +767,8 @@ def main() -> int:
 
     bot = Bot(tg, Store(config.DB_PATH))
     bot.username = me.get("username") or ""
+    start_web_server(bot.store, tg)
+    bot.register_menu_button()
 
     if config.ALLOWED_IDS:
         who = f"allowlist {sorted(config.ALLOWED_IDS)}"

@@ -13,7 +13,7 @@ import logging
 import os
 import sqlite3
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 log = logging.getLogger(__name__)
 
@@ -45,6 +45,28 @@ CREATE TABLE IF NOT EXISTS downloads (
 
 CREATE INDEX IF NOT EXISTS idx_downloads_user_ts ON downloads (telegram_id, ts);
 
+CREATE TABLE IF NOT EXISTS unlock_sessions (
+    token       TEXT PRIMARY KEY,
+    telegram_id INTEGER NOT NULL,
+    created_ts  TEXT NOT NULL,
+    expires_ts  TEXT NOT NULL,
+    started_ts  TEXT,
+    used_ts     TEXT,
+    status      TEXT NOT NULL DEFAULT 'created'
+);
+
+CREATE TABLE IF NOT EXISTS unlocks (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    telegram_id  INTEGER NOT NULL,
+    ts           TEXT NOT NULL,
+    source       TEXT NOT NULL DEFAULT 'adsgram',
+    session_token TEXT,
+    ad_block     TEXT,
+    access_until TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_unlocks_user_ts ON unlocks (telegram_id, ts);
+
 CREATE TABLE IF NOT EXISTS kv (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -63,6 +85,10 @@ class Store:
         self._lock = threading.Lock()
         with self._connect() as conn:
             conn.executescript(SCHEMA)
+            cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)")}
+            if "access_until" not in cols:
+                # Window bought with a rewarded ad (or a subscription later).
+                conn.execute("ALTER TABLE users ADD COLUMN access_until TEXT")
 
     def _connect(self):
         conn = sqlite3.connect(self.path, timeout=15, check_same_thread=False)
@@ -156,6 +182,135 @@ class Store:
                 " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 (key, value),
             )
+
+    # -- rewarded-ad unlock ----------------------------------------------
+    def access_until(self, telegram_id: int) -> str | None:
+        """ISO timestamp until which the user has the bonus, or None."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT access_until FROM users WHERE telegram_id = ?", (telegram_id,)
+            ).fetchone()
+        return row["access_until"] if row and row["access_until"] else None
+
+    def set_access_until(self, telegram_id: int, iso_ts: str):
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "UPDATE users SET access_until = ? WHERE telegram_id = ?",
+                (iso_ts, telegram_id),
+            )
+
+    def create_session(self, telegram_id: int, token: str, ttl_sec: int) -> dict:
+        created = datetime.now(timezone.utc)
+        expires = created + timedelta(seconds=ttl_sec)
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "INSERT INTO unlock_sessions (token, telegram_id, created_ts, expires_ts, status)"
+                " VALUES (?, ?, ?, ?, 'created')",
+                (
+                    token,
+                    telegram_id,
+                    created.isoformat(timespec="seconds"),
+                    expires.isoformat(timespec="seconds"),
+                ),
+            )
+        return self.get_session(token)
+
+    def get_session(self, token: str) -> dict | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM unlock_sessions WHERE token = ?", (token,)
+            ).fetchone()
+        return dict(row) if row else None
+
+    def start_session(self, token: str) -> bool:
+        """created -> started, once. False when it was already started/used."""
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE unlock_sessions SET status = 'started', started_ts = ?"
+                " WHERE token = ? AND status = 'created'",
+                (_now(), token),
+            )
+        return cur.rowcount == 1
+
+    def use_session(self, token: str) -> bool:
+        """started -> used, once."""
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE unlock_sessions SET status = 'used', used_ts = ?"
+                " WHERE token = ? AND status = 'started'",
+                (_now(), token),
+            )
+        return cur.rowcount == 1
+
+    def log_unlock(
+        self,
+        telegram_id: int,
+        session_token: str,
+        ad_block: str | None,
+        access_until: str,
+    ):
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "INSERT INTO unlocks (telegram_id, ts, source, session_token, ad_block, access_until)"
+                " VALUES (?, ?, 'adsgram', ?, ?, ?)",
+                (telegram_id, _now(), session_token, ad_block, access_until),
+            )
+
+    def unlock_count_today(self, telegram_id: int | None = None) -> int:
+        day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        sql = "SELECT COUNT(*) AS n FROM unlocks WHERE ts LIKE ?"
+        args = [day + "%"]
+        if telegram_id is not None:
+            sql += " AND telegram_id = ?"
+            args.append(telegram_id)
+        with self._connect() as conn:
+            row = conn.execute(sql, args).fetchone()
+        return int(row["n"]) if row else 0
+
+    def last_unlock(self, telegram_id: int) -> dict | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM unlocks WHERE telegram_id = ? ORDER BY id DESC LIMIT 1",
+                (telegram_id,),
+            ).fetchone()
+        return dict(row) if row else None
+
+    # -- admin views ------------------------------------------------------
+    def admin_stats(self) -> dict:
+        day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        with self._connect() as conn:
+            users = conn.execute("SELECT COUNT(*) AS n FROM users").fetchone()["n"]
+            dl_total = conn.execute("SELECT COUNT(*) AS n FROM downloads WHERE ok = 1").fetchone()["n"]
+            dl_today = conn.execute(
+                "SELECT COUNT(*) AS n FROM downloads WHERE ok = 1 AND ts LIKE ?", (day + "%",)
+            ).fetchone()["n"]
+            unlocks_total = conn.execute("SELECT COUNT(*) AS n FROM unlocks").fetchone()["n"]
+            unlocks_today = conn.execute(
+                "SELECT COUNT(*) AS n FROM unlocks WHERE ts LIKE ?", (day + "%",)
+            ).fetchone()["n"]
+            active = conn.execute(
+                "SELECT COUNT(*) AS n FROM users WHERE access_until IS NOT NULL AND access_until > ?",
+                (datetime.now(timezone.utc).isoformat(timespec="seconds"),),
+            ).fetchone()["n"]
+        return {
+            "users": int(users),
+            "downloads_total": int(dl_total),
+            "downloads_today": int(dl_today),
+            "unlocks_total": int(unlocks_total),
+            "unlocks_today": int(unlocks_today),
+            "unlocked_now": int(active),
+        }
+
+    def admin_recent_users(self, limit: int = 10) -> list[dict]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT u.telegram_id, u.username, u.downloads, u.access_until,"
+                " (SELECT COUNT(*) FROM downloads d WHERE d.telegram_id = u.telegram_id AND d.ok = 1) AS ok_downloads,"
+                " (SELECT COUNT(*) FROM unlocks x WHERE x.telegram_id = u.telegram_id) AS unlocks"
+                " FROM users u ORDER BY u.last_seen DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [dict(r) for r in rows]
 
     def recent(self, limit: int = 20) -> list[dict]:
         with self._connect() as conn:

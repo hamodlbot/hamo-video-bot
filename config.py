@@ -93,3 +93,33 @@ PLAN_DAILY_LIMIT = {
 }
 
 BOT_VERSION = "1.0.0"
+
+# --- free tier and rewarded-ad unlock --------------------------------------
+# Free tier: this many downloads a day, capped at FREE_MAX_HEIGHT pixels.
+FREE_DAILY_LIMIT = _int("FREE_DAILY_LIMIT", 3)
+FREE_MAX_HEIGHT = _int("FREE_MAX_HEIGHT", 720)
+# Watching one rewarded ad adds this many downloads for UNLOCK_HOURS hours.
+UNLOCK_BONUS_DOWNLOADS = _int("UNLOCK_BONUS_DOWNLOADS", 3)
+# The free plan's daily allowance is the free tier, not "unlimited".
+PLAN_DAILY_LIMIT["free"] = FREE_DAILY_LIMIT
+UNLOCK_HOURS = _int("UNLOCK_HOURS", 24)
+
+# --- mini app (the unlock page) -------------------------------------------
+# Public HTTPS base URL of this service, e.g. https://bot.up.railway.app.
+# Railway sets RAILWAY_PUBLIC_DOMAIN, so it works without extra setup.
+PUBLIC_URL = os.environ.get("PUBLIC_URL", "").strip().rstrip("/")
+if not PUBLIC_URL:
+    _domain = os.environ.get("RAILWAY_PUBLIC_DOMAIN", "").strip()
+    PUBLIC_URL = f"https://{_domain}" if _domain else ""
+
+# AdsGram reward block id from the publisher dashboard. Empty = the unlock
+# button is shown but the page says the ad slot is not configured yet.
+ADSGRAM_BLOCK_ID = os.environ.get("ADSGRAM_BLOCK_ID", "").strip()
+
+# A session token the bot hands to the mini app, and the guard rails around it.
+UNLOCK_SESSION_TTL_SEC = _int("UNLOCK_SESSION_TTL_SEC", 600)
+UNLOCK_MIN_COMPLETE_SEC = _int("UNLOCK_MIN_COMPLETE_SEC", 15)
+INITDATA_MAX_AGE_SEC = _int("INITDATA_MAX_AGE_SEC", 600)
+
+# Telegram ids allowed to see /admin. Defaults to the bot's allowlist.
+ADMIN_IDS = _ids("ADMIN_IDS") or ALLOWED_IDS

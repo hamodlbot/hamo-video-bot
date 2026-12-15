@@ -19,6 +19,7 @@ def welcome(bot_name: str) -> str:
 
 HELP = (
     "الأوامر:\n"
+    "/plan — حصتك النهاردة وفتحات الإعلان\n"
     "/id — يقولك الـ ID بتاعك على تيليجرام\n"
     "/stats — استهلاكك (عدد الفيديوهات والحجم)\n"
     "/cancel — يوقف التحميل اللي شغال\n"
@@ -111,3 +112,44 @@ ERR_COOKIES_OK = "تمام، حفظت الملف ✅"
 ERR_COOKIES_BAD = "الملف ده مش شكله ملف كوكيز (Netscape cookies.txt)."
 COOKIES_CLEARED = "مسحت ملف الكوكيز."
 ERR_NO_COOKIES = "مفيش ملف كوكيز محفوظ."
+
+# --- free tier, rewarded ad, plan, admin ----------------------------------
+CAP_MESSAGE = (
+    "خلصت الـ {limit} تحميلات المجانية النهاردة 🙂\n"
+    "تحب تفتح 3 تحميلات زيادة لمدة 24 ساعة؟ إعلان واحد بس."
+)
+CAP_NO_OFFER = (
+    "خلصت الـ {limit} تحميلات المجانية النهاردة 🙂\n"
+    "الحصتك بتترجع تاني بكرة."
+)
+UNLOCK_BTN = "اتفرّج على إعلان وافتح 3 تحميلات 🎬"
+UNLOCK_START_FAILED = "مش قادر أفتح صفحة الإعلان دلوقتي. جرّب تاني بعد شوية."
+
+UNLOCK_CONFIRMED = (
+    "تم ✅\n"
+    "فتحتلك 3 تحميلات زيادة، شغالين لحد {until}.\n"
+    "ابعت اللينك اللي انت عايزه."
+)
+
+PLAN_LINE = (
+    "خطتك: {plan}\n"
+    "النهاردة: {used} من {limit} تحميل\n"
+    "أقصى جودة: {height}p"
+)
+PLAN_UNLOCKED = "\nالفتحات الزيادة شغالة لحد: {until}"
+PLAN_CAN_UNLOCK = "\nممكن تفتح 3 تحميلات زيادة بإعلان واحد: /plan"
+PLAN_NO_MORE_TODAY = "\nالحصة خلصت النهاردة، وبترجع بكرة."
+
+ADMIN_HEADER = (
+    "لوحة المتابعة:\n"
+    "المستخدمين: {users}\n"
+    "تحميلات النهاردة: {downloads_today}\n"
+    "تحميلات إجمالي: {downloads_total}\n"
+    "فتحات النهاردة: {unlocks_today}\n"
+    "فتحات إجمالي: {unlocks_total}\n"
+    "مفتوح دلوقتي: {unlocked_now}"
+)
+ADMIN_USER_ROW = "• {uid} {name} — {downloads} تحميل، {unlocks} فتح"
+ADMIN_NO_USERS = "مفيش مستخدمين لسه."
+NOT_ADMIN = "الأمر ده لصاحب البوت بس."
+MENU_BUTTON_TEXT = "فتح البوت"
