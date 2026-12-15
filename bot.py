@@ -702,11 +702,11 @@ class AppHandler(BaseHTTPRequestHandler):
             if path == "/api/unlock/complete":
                 result = webapp.complete(WEB["store"], init_data, session, config.BOT_TOKEN)
                 self._notify(result)
-                return self._send(
-                    200,
-                    json.dumps({"ok": True, "access_until": result["access_until"]}),
-                    "application/json",
-                )
+                payload = {"ok": True}
+                for key in ("access_until", "credits"):
+                    if key in result:
+                        payload[key] = result[key]
+                return self._send(200, json.dumps(payload), "application/json")
             return self._send(
                 404, json.dumps({"ok": False, "error": "not found"}), "application/json"
             )
