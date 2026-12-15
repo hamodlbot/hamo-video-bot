@@ -153,6 +153,34 @@ class Bot:
         }
         self._quiet(self.tg.send_message, chat_id, body, reply_to, markup)
 
+    def pin_reward_notice(self, chat_id: int, uid: int):
+        """Pin one short message explaining what the reward is, once per user."""
+        key = f"reward_notice:{uid}"
+        if self.store.get_kv(key):
+            return
+        if config.AD_GATE_MODE == "every_3_from_start":
+            body = strings.REWARD_NOTICE_CREDITS.format(credits=config.AD_CREDITS_PER_AD)
+        elif config.AD_GATE_MODE == "free_first_3":
+            body = strings.REWARD_NOTICE_WINDOW.format(
+                limit=config.FREE_DAILY_LIMIT,
+                height=config.FREE_MAX_HEIGHT,
+                credits=config.UNLOCK_BONUS_DOWNLOADS,
+            )
+        else:
+            return
+        sent = self._send(chat_id, body)
+        if not sent:
+            return
+        try:
+            self.tg.call(
+                "pinChatMessage",
+                {"chat_id": chat_id, "message_id": sent, "disable_notification": True},
+            )
+            self.store.set_kv(key, "1")
+            log.info("pinned the reward notice for %s", uid)
+        except TelegramError as exc:
+            log.warning("could not pin the reward notice: %s", exc)
+
     def on_plan(self, chat_id: int, uid: int):
         user = self.store.get_user(uid)
         st = plan_status(user, self.store.count_today(uid))
@@ -173,8 +201,10 @@ class Bot:
             body += strings.PLAN_UNLOCKED.format(
                 until=st["unlocked_until"][:16].replace("T", " ")
             )
-        elif st["remaining"] <= 0 and st["can_unlock"]:
-            body += strings.PLAN_NO_MORE_TODAY
+        else:
+            body += strings.PLAN_REMAINING.format(remaining=st["remaining"])
+            if st["remaining"] <= 0 and st["can_unlock"]:
+                body += strings.PLAN_NO_MORE_TODAY
         self._quiet(self.tg.send_message, chat_id, body)
 
     def on_admin(self, chat_id: int, uid: int):
@@ -294,6 +324,7 @@ class Bot:
         command = text.split()[0].split("@")[0].lower()
         if command == "/start":
             self._quiet(self.tg.send_message, chat_id, strings.welcome(self.username or "بوتك"))
+            self.pin_reward_notice(chat_id, uid)
         elif command == "/help":
             self._quiet(self.tg.send_message, chat_id, strings.HELP)
         elif command == "/id":
