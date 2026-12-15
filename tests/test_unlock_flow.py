@@ -173,8 +173,13 @@ def run():
     except webapp.InitDataError as exc:
         check("mode: cooldown enforced", "cooling" in str(exc), str(exc))
 
+    # Gate off is not "unlimited for everyone" any more: the plan allowance is
+    # the whole story, and the subscription is what lifts it.
     config.AD_GATE_MODE = "off"
-    check("mode off: no ad needed", entitlement.check(st5.get_user(UID), 99)[0] is True)
+    off = entitlement.gate_status(st5.get_user(UID), 99)
+    check("mode off: free tier still caps", entitlement.check(st5.get_user(UID), 99)[0] is False)
+    check("mode off: no ad is offered", off["needs_ad"] is False and off["can_unlock"] is False)
+    check("mode off: cap reason is cap", entitlement.check(st5.get_user(UID), 99)[1] == "cap")
     config.AD_GATE_MODE = "free_first_3"
 
     print()

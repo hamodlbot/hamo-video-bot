@@ -145,12 +145,22 @@ ADMIN_HEADER = (
     "المستخدمين: {users}\n"
     "تحميلات النهاردة: {downloads_today}\n"
     "تحميلات إجمالي: {downloads_total}\n"
-    "فتحات النهاردة: {unlocks_today}\n"
-    "فتحات إجمالي: {unlocks_total}\n"
-    "مفتوح دلوقتي: {unlocked_now}"
+    "مشتركين دلوقتي: {subscribers}\n"
+    "نجوم الشهر: {stars_month}\n"
+    "نجوم إجمالي: {stars_total}\n"
+    "فتحات إعلان النهاردة: {unlocks_today}\n"
+    "مفتوح بإعلان دلوقتي: {unlocked_now}"
 )
 ADMIN_USER_ROW = "• {uid} {name} — {downloads} تحميل، {unlocks} فتح"
 ADMIN_NO_USERS = "مفيش مستخدمين لسه."
+ADMIN_SUBS_HEADER = "\n\nالمشتركين:"
+ADMIN_SUB_ROW = "• {uid} {name} — لحد {until}{renew}"
+ADMIN_SUB_RENEW_ON = "، بيتجدد"
+ADMIN_SUB_RENEW_OFF = "، مش هيتجدد"
+ADMIN_NO_SUBS = "\n\nمفيش مشتركين لسه."
+ADMIN_REFUND_OK = "تم الاسترجاع ✅ رجعت {uid} للحصة المجانية."
+ADMIN_REFUND_NONE = "مفيش دفعة مسجلة للمستخدم ده."
+ADMIN_REFUND_USAGE = "استخدمه كده: /refund 123456789"
 NOT_ADMIN = "الأمر ده لصاحب البوت بس."
 MENU_BUTTON_TEXT = "فتح البوت"
 
@@ -182,3 +192,99 @@ REWARD_NOTICE_WINDOW = (
     "تقدر تشوف حصتك في أي وقت بأمر /plan."
 )
 PLAN_REMAINING = "\nباقي لك النهاردة: {remaining} تحميل"
+
+# --- Telegram Stars subscription ------------------------------------------
+SUB_OFFER = (
+    "اشتراك الشهر في البوت ⭐\n"
+    "• تحميلات غير محدودة (بدل {free} في اليوم)\n"
+    "• جودة لحد 4K (المجاني {height}p)\n"
+    "• تحميل واحد في المرة عشان السيرفر يفضل سريع\n\n"
+    "{price} نجمة تيليجرام لـ {days} يوم، وبيتجدد تلقائيًا إلا لو قفلته."
+)
+SUB_ALREADY = (
+    "اشتراكك شغال لحد {until} 🙂\n\n"
+    "لو دفعت تاني، الـ {days} يوم هيتضافوا على آخر الاشتراك الحالي، "
+    "ومش هيتخصم منك مرتين."
+)
+SUB_BTN = "اشترك بـ {price} نجمة ⭐"
+SUB_RENEW_BTN = "زوّد {days} يوم ({price} نجمة)"
+SUB_ACTIVE = (
+    "تم ✅\n"
+    "الاشتراك شغال لحد {until}، والتحميلات بقت غير محدودة.\n"
+    "ابعت أي لينك وهنزّله."
+)
+SUB_EXTENDED = "تم ✅ زوّدتلك {days} يوم. اشتراكك بقى شغال لحد {until}."
+SUB_FAILED = "مش قادر أفتح صفحة الدفع دلوقتي. جرّب تاني بعد شوية."
+SUB_PRECHECK_BAD = "الفاتورة دي مش متطابقة مع حسابك. ابعت /subscribe وجرّب تاني."
+SUB_PRICE_CHANGED = "السعر اتغير من وقت ما الفاتورة اتفتحت. ابعت /subscribe تاني بالسعر الجديد."
+SUB_CANCELED_NOTE = "تمام، اشتراكك مش هيتجدد. هيفضل شغال لحد {until}."
+SUB_FAILED_RENEWAL = (
+    "الدفع التلقائي للاشتراك فشل.\n"
+    "اشتراكك لسه شغال لحد {until}. لو عايز تكمّل، ابعت /subscribe."
+)
+SUB_REENABLED = "تمام، التجديد التلقائي رجع شغال ✅"
+SUB_REFUNDED = "اتعمل استرجاع لاشتراكك، والرجوع للحصة المجانية بقى ساري."
+
+PLAN_SUB = (
+    "خطتك: مشترك ⭐\n"
+    "النهاردة: {used} تحميل (من غير حد)\n"
+    "أقصى جودة: {height}p\n"
+    "الاشتراك لحد: {until}"
+)
+PLAN_SUB_NO_RENEW = "\nالتجديد التلقائي مقفول، وهيشتغل لحد آخر المدة."
+PLAN_SUB_EXTEND = "\nعايز تزوّد {days} يوم؟ /subscribe"
+PLAN_FREE = (
+    "خطتك: مجانية\n"
+    "النهاردة: {used} من {limit} تحميل\n"
+    "أقصى جودة: {height}p\n\n"
+    "الاشتراك: {price} نجمة لـ {days} يوم — تحميلات غير محدودة وجودة لحد 4K."
+)
+PLAN_FREE_CAP = "\nخلصت حصتك النهاردة، وبترجع بكرة. أو اشترك وخلاص."
+PLAN_OWNER = (
+    "خطتك: صاحب البوت 👑\n"
+    "النهاردة: {used} تحميل (من غير حد)\n"
+    "أقصى جودة: {height}p"
+)
+CAP_SUB = (
+    "خلصت الـ {limit} تحميلات المجانية النهاردة 🙂\n\n"
+    "الاشتراك بـ {price} نجمة يفتحلك تحميلات غير محدودة لمدة {days} يوم.\n"
+    "أو استنى بكرة والحصة ترجع."
+)
+
+TERMS = (
+    "الشروط باختصار:\n"
+    "• الاشتراك بيتم بـ Telegram Stars، {days} يوم، وبيتجدد تلقائيًا لحد ما تقفله.\n"
+    "• تقدر تقفله في أي وقت من /plan، وهيفضل شغال لحد آخر المدة المدفوعة.\n"
+    "• الاشتراك ليك انت بس، ومينفعش تشاركه.\n"
+    "• لو حصلت مشكلة في الدفع أو التحميل، ابعت /paysupport."
+)
+PAYSUPPORT = (
+    "لو في مشكلة في الدفع أو الاشتراك، ابعت رسالة لصاحب البوت على @{owner}\n"
+    "ودوّر على الفاتورة في تيليجرام: Settings ← My Stars ← Transactions.\n"
+    "دعم تيليجرام مش بيتعامل مع مشاكل الاشتراكات دي."
+)
+
+# --- command list registered with Telegram --------------------------------
+COMMANDS = [
+    ("start", "ابدأ من هنا"),
+    ("plan", "حصتك وحالة اشتراكك"),
+    ("subscribe", "اشتراك الشهر بـ Stars"),
+    ("stats", "استهلاكك"),
+    ("id", "الـ ID بتاعك"),
+    ("cancel", "اوقف التحميل"),
+    ("terms", "شروط الاشتراك"),
+    ("paysupport", "مساعدة في الدفع"),
+    ("help", "كل الأوامر"),
+]
+ADMIN_COMMANDS = [
+    ("admin", "لوحة المتابعة"),
+    ("refund", "استرجع اشتراك: /refund ID"),
+]
+
+# --- invoice wording (Telegram limits: title 32 chars, description 255) ---
+SUB_INVOICE_TITLE = "اشتراك بوت التحميل {days} يوم"
+SUB_INVOICE_DESC = (
+    "تحميلات غير محدودة وجودة لحد 4K لمدة {days} يوم. "
+    "بيتجدد تلقائيًا، وتقدر تقفله في أي وقت من /plan."
+)
+SUB_INVOICE_LABEL = "{days} يوم"

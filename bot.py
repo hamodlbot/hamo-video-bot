@@ -17,8 +17,13 @@ import shutil
 import sys
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
+
+try:  # 3.9+
+    from zoneinfo import ZoneInfo
+except ImportError:  # pragma: no cover - very old python
+    ZoneInfo = None
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -26,7 +31,12 @@ import config
 import downloader
 import strings
 import webapp
-from entitlement import check as entitlement_check, plan_of, status as plan_status
+from entitlement import (
+    check as entitlement_check,
+    plan_of,
+    status as plan_status,
+    subscription_expiry as entitlement_expiry,
+)
 from store import Store
 from telegram_api import Telegram, TelegramError
 
@@ -41,6 +51,22 @@ THROTTLE_SEC = 4.0
 # ---------------------------------------------------------------- helpers
 def mb(n_bytes: int) -> float:
     return n_bytes / (1024 * 1024)
+
+
+def fmt_when(iso_ts: str | None) -> str:
+    """A stored UTC timestamp, shown in the zone the user thinks in."""
+    try:
+        dt = datetime.fromisoformat(iso_ts)
+    except (TypeError, ValueError):
+        return iso_ts or "—"
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    if ZoneInfo is not None:
+        try:
+            dt = dt.astimezone(ZoneInfo(config.DISPLAY_TZ))
+        except Exception:  # unknown zone name: show UTC rather than fail
+            pass
+    return dt.strftime("%Y-%m-%d %H:%M")
 
 
 def site_of(url: str) -> str:
@@ -82,6 +108,8 @@ class Bot:
         printed in the terminal, every message is ignored completely - no
         reply at all, so a stranger cannot even learn that the bot exists.
         """
+        if config.PUBLIC_MODE:
+            return "ok"
         if config.ALLOWED_IDS:
             return "ok" if uid in config.ALLOWED_IDS else "refuse"
         owner = self.store.get_kv("owner_id")
@@ -191,6 +219,27 @@ class Bot:
     def on_plan(self, chat_id: int, uid: int):
         user = self.store.get_user(uid)
         st = plan_status(user, self.store.count_today(uid))
+        sub = self.store.get_subscription(uid) or {}
+        if st["owner"]:
+            self._quiet(
+                self.tg.send_message,
+                chat_id,
+                strings.PLAN_OWNER.format(used=st["used"], height=st["max_height"]),
+            )
+            return
+        if st["subscribed"]:
+            body = strings.PLAN_SUB.format(
+                used=st["used"],
+                height=st["max_height"],
+                until=fmt_when(st["expires_at"]),
+            )
+            if sub and not sub.get("auto_renew"):
+                body += strings.PLAN_SUB_NO_RENEW
+            body += strings.PLAN_SUB_EXTEND.format(days=config.SUB_DAYS)
+            self._quiet(
+                self.tg.send_message, chat_id, body, None, self.subscribe_markup(renew=True)
+            )
+            return
         if config.AD_GATE_MODE == "every_3_from_start":
             credits = self.store.ad_credits(uid)
             body = strings.PLAN_LINE.format(
@@ -201,18 +250,20 @@ class Bot:
                 body += strings.PLAN_NEEDS_AD
             self._quiet(self.tg.send_message, chat_id, body)
             return
-        body = strings.PLAN_LINE.format(
-            plan=st["plan"], used=st["used"], limit=st["limit"], height=st["max_height"]
+        body = strings.PLAN_FREE.format(
+            used=st["used"],
+            limit=st["limit"],
+            height=st["max_height"],
+            price=config.SUB_PRICE_STARS,
+            days=config.SUB_DAYS,
         )
         if st["unlocked_until"]:
             body += strings.PLAN_UNLOCKED.format(
-                until=st["unlocked_until"][:16].replace("T", " ")
+                until=fmt_when(st["unlocked_until"])
             )
-        else:
-            body += strings.PLAN_REMAINING.format(remaining=st["remaining"])
-            if st["remaining"] <= 0 and st["can_unlock"]:
-                body += strings.PLAN_NO_MORE_TODAY
-        self._quiet(self.tg.send_message, chat_id, body)
+        if st["remaining"] <= 0:
+            body += strings.PLAN_FREE_CAP
+        self._quiet(self.tg.send_message, chat_id, body, None, self.subscribe_markup())
 
     def on_admin(self, chat_id: int, uid: int):
         if uid not in config.ADMIN_IDS:
@@ -220,6 +271,21 @@ class Bot:
             return
         stats = self.store.admin_stats()
         body = strings.ADMIN_HEADER.format(**stats)
+        subs = self.store.subscriptions_live(10)
+        if subs:
+            body += strings.ADMIN_SUBS_HEADER + "\n" + "\n".join(
+                strings.ADMIN_SUB_ROW.format(
+                    uid=r["telegram_id"],
+                    name=("@" + r["username"]) if r.get("username") else "—",
+                    until=fmt_when(r["expires_ts"]),
+                    renew=strings.ADMIN_SUB_RENEW_ON
+                    if r.get("auto_renew")
+                    else strings.ADMIN_SUB_RENEW_OFF,
+                )
+                for r in subs
+            )
+        else:
+            body += strings.ADMIN_NO_SUBS
         rows = self.store.admin_recent_users(8)
         if rows:
             body += "\n\nآخر المستخدمين:\n" + "\n".join(
@@ -234,6 +300,240 @@ class Bot:
         else:
             body += "\n\n" + strings.ADMIN_NO_USERS
         self._quiet(self.tg.send_message, chat_id, body)
+
+    # -- Telegram Stars subscription --------------------------------------
+    def invoice_link(self) -> str | None:
+        """A 30-day Stars subscription invoice, as a shareable payment link.
+
+        createInvoiceLink is the only method that takes subscription_period,
+        so the bot sends the link as a button instead of sendInvoice.
+        """
+        payload = f"sub:{config.SUB_PRICE_STARS}:{int(time.time())}"
+        try:
+            link = self.tg.call(
+                "createInvoiceLink",
+                {
+                    "title": strings.SUB_INVOICE_TITLE.format(days=config.SUB_DAYS),
+                    "description": strings.SUB_INVOICE_DESC.format(days=config.SUB_DAYS),
+                    "payload": payload,
+                    "provider_token": "",
+                    "currency": "XTR",
+                    "prices": [
+                        {
+                            "label": strings.SUB_INVOICE_LABEL.format(days=config.SUB_DAYS),
+                            "amount": config.SUB_PRICE_STARS,
+                        }
+                    ],
+                    "subscription_period": config.SUB_PERIOD_SEC,
+                },
+            )
+        except TelegramError as exc:
+            log.warning("createInvoiceLink failed: %s", exc)
+            return None
+        return link if isinstance(link, str) else None
+
+    def subscribe_markup(self, renew: bool = False):
+        link = self.invoice_link()
+        if not link:
+            return None
+        if renew:
+            text = strings.SUB_RENEW_BTN.format(
+                days=config.SUB_DAYS, price=config.SUB_PRICE_STARS
+            )
+        else:
+            text = strings.SUB_BTN.format(price=config.SUB_PRICE_STARS)
+        return {"inline_keyboard": [[{"text": text, "url": link}]]}
+
+    def on_subscribe(self, chat_id: int, uid: int, reply_to=None):
+        st = plan_status(self.store.get_user(uid), self.store.count_today(uid))
+        if st["subscribed"]:
+            body = strings.SUB_ALREADY.format(
+                until=fmt_when(st["expires_at"]), days=config.SUB_DAYS
+            )
+            markup = self.subscribe_markup(renew=True)
+        else:
+            body = strings.SUB_OFFER.format(
+                free=config.FREE_DAILY_LIMIT,
+                height=config.FREE_MAX_HEIGHT,
+                price=config.SUB_PRICE_STARS,
+                days=config.SUB_DAYS,
+            )
+            markup = self.subscribe_markup()
+        if not markup:
+            self._quiet(self.tg.send_message, chat_id, strings.SUB_FAILED, reply_to)
+            return
+        self._quiet(self.tg.send_message, chat_id, body, reply_to, markup)
+
+    def offer_subscribe(self, chat_id: int, uid: int, used_today: int):
+        """The free allowance is spent and there is no ad to buy more with."""
+        st = plan_status(self.store.get_user(uid), used_today)
+        body = strings.CAP_SUB.format(
+            limit=st["limit"], price=config.SUB_PRICE_STARS, days=config.SUB_DAYS
+        )
+        self._quiet(self.tg.send_message, chat_id, body, None, self.subscribe_markup())
+
+    def on_pre_checkout(self, query: dict):
+        """Answer inside 10 seconds or Telegram cancels the payment."""
+        payload = query.get("invoice_payload") or ""
+        ok, why = True, None
+        if not payload.startswith("sub:"):
+            ok, why = False, strings.SUB_PRECHECK_BAD
+        elif (query.get("currency") or "").upper() != "XTR":
+            ok, why = False, strings.SUB_PRECHECK_BAD
+        elif int(query.get("total_amount") or 0) != config.SUB_PRICE_STARS:
+            # The price changed between opening the invoice and paying it.
+            ok, why = False, strings.SUB_PRICE_CHANGED
+        params = {"pre_checkout_query_id": query.get("id"), "ok": ok}
+        if not ok:
+            params["error_message"] = why
+        log.info("pre-checkout %s for %s stars: %s", payload, query.get("total_amount"), ok)
+        self._quiet(self.tg.call, "answerPreCheckoutQuery", params)
+
+    def on_successful_payment(self, chat_id: int, uid: int, payment: dict):
+        """Grant the paid window. Telegram's dates win wherever they exist."""
+        now = datetime.now(timezone.utc)
+        stars = int(payment.get("total_amount") or 0)
+        charge = payment.get("telegram_payment_charge_id")
+        payload = payment.get("invoice_payload") or ""
+        first = bool(payment.get("is_first_recurring"))
+        tg_exp = payment.get("subscription_expiration_date")
+        user = self.store.get_user(uid)
+        cur = entitlement_expiry(user)
+        sub = self.store.get_subscription(uid) or {}
+        stacked = False
+        if first and cur:
+            # Already subscribed and paid again: add a period on top instead of
+            # charging twice for the same days, and stop this second chain from
+            # renewing on its own.
+            new_exp = cur + timedelta(days=config.SUB_DAYS)
+            stacked = True
+        elif tg_exp:
+            new_exp = datetime.fromtimestamp(int(tg_exp), timezone.utc)
+            if cur and new_exp < cur:
+                new_exp = cur
+        else:
+            new_exp = (cur or now) + timedelta(days=config.SUB_DAYS)
+        expires_iso = new_exp.isoformat(timespec="seconds")
+        chain = None if stacked else (sub.get("charge_id") or charge)
+        self.store.grant_subscription(
+            uid,
+            expires_iso,
+            charge_id=chain,
+            last_charge_id=charge,
+            stars=stars,
+            auto_renew=True,
+        )
+        self.store.record_payment(
+            uid,
+            kind="subscription" if not payment.get("is_recurring") else "subscription_renewal",
+            stars=stars,
+            charge_id=charge,
+            provider_charge_id=payment.get("provider_payment_charge_id"),
+            payload=payload,
+            expires_ts=expires_iso,
+        )
+        log.info(
+            "stars payment: %s paid %s stars (first=%s stacked=%s), access until %s",
+            uid, stars, first, stacked, expires_iso,
+        )
+        if stacked and charge:
+            self._quiet(
+                self.tg.call,
+                "editUserStarSubscription",
+                {
+                    "user_id": uid,
+                    "telegram_payment_charge_id": charge,
+                    "is_canceled": True,
+                },
+            )
+            body = strings.SUB_EXTENDED.format(
+                days=config.SUB_DAYS, until=fmt_when(expires_iso)
+            )
+        else:
+            body = strings.SUB_ACTIVE.format(until=fmt_when(expires_iso))
+        self._quiet(self.tg.send_message, chat_id, body)
+
+    def on_subscription_update(self, sub: dict):
+        """Telegram's own word on a subscription: canceled, active or failed."""
+        uid = (sub.get("user") or {}).get("id")
+        state = (sub.get("state") or "").lower()
+        if uid is None or not state:
+            return
+        row = self.store.get_subscription(uid) or {}
+        until = fmt_when(row.get("expires_ts"))
+        if state == "canceled":
+            self.store.set_subscription_state(uid, status="canceled", auto_renew=False)
+            body = strings.SUB_CANCELED_NOTE.format(until=until)
+        elif state == "active":
+            self.store.set_subscription_state(uid, status="active", auto_renew=True)
+            body = strings.SUB_REENABLED
+        elif state == "failed":
+            self.store.set_subscription_state(uid, status="failed", auto_renew=False)
+            body = strings.SUB_FAILED_RENEWAL.format(until=until)
+        else:
+            log.info("subscription update %s for %s ignored", state, uid)
+            return
+        log.info("subscription %s for %s (access until %s)", state, uid, until)
+        self._quiet(self.tg.send_message, uid, body)
+
+    def on_refund(self, chat_id: int, uid: int, text: str, reply_to=None):
+        """Owner-only: refund the last Stars payment and cut access now."""
+        if uid not in config.ADMIN_IDS:
+            self._quiet(self.tg.send_message, chat_id, strings.NOT_ADMIN, reply_to)
+            return
+        parts = text.split()
+        if len(parts) < 2 or not parts[1].lstrip("-").isdigit():
+            self._quiet(self.tg.send_message, chat_id, strings.ADMIN_REFUND_USAGE, reply_to)
+            return
+        target = int(parts[1])
+        sub = self.store.get_subscription(target) or {}
+        charge = sub.get("last_charge_id") or sub.get("charge_id")
+        if not charge:
+            self._quiet(self.tg.send_message, chat_id, strings.ADMIN_REFUND_NONE, reply_to)
+            return
+        last = self.store.last_payment(target)
+        try:
+            self.tg.call(
+                "refundStarPayment",
+                {"user_id": target, "telegram_payment_charge_id": charge},
+            )
+        except TelegramError as exc:
+            log.warning("refundStarPayment failed: %s", exc)
+            self._quiet(
+                self.tg.send_message,
+                chat_id,
+                strings.ERR_GENERIC.format(reason=exc.description),
+                reply_to,
+            )
+            return
+        self.store.revoke_subscription(target, status="refunded")
+        self.store.record_payment(
+            target,
+            kind="refund",
+            stars=-int((last or {}).get("stars") or 0),
+            charge_id=charge,
+            note="admin refund",
+        )
+        self._quiet(self.tg.send_message, chat_id, strings.ADMIN_REFUND_OK.format(uid=target))
+        self._quiet(self.tg.send_message, target, strings.SUB_REFUNDED)
+
+    def register_commands(self):
+        """Fill Telegram's command menu, and give admins their extra commands."""
+        base = [{"command": c, "description": d} for c, d in strings.COMMANDS]
+        try:
+            self.tg.call("setMyCommands", {"commands": base})
+            for admin_id in sorted(config.ADMIN_IDS):
+                self.tg.call(
+                    "setMyCommands",
+                    {
+                        "commands": base
+                        + [{"command": c, "description": d} for c, d in strings.ADMIN_COMMANDS],
+                        "scope": {"type": "chat", "chat_id": admin_id},
+                    },
+                )
+            log.info("registered %s commands in the menu", len(base))
+        except TelegramError as exc:
+            log.warning("setMyCommands failed: %s", exc)
 
     def _quiet(self, fn, *args, **kwargs):
         try:
@@ -276,6 +576,12 @@ class Bot:
 
     # -- dispatch --------------------------------------------------------
     def handle(self, update: dict):
+        if "pre_checkout_query" in update:
+            self.on_pre_checkout(update["pre_checkout_query"])
+            return
+        if "subscription" in update:
+            self.on_subscription_update(update["subscription"])
+            return
         if "callback_query" in update:
             self.on_callback(update["callback_query"])
             return
@@ -304,6 +610,11 @@ class Bot:
             return
 
         self.store.touch_user(uid, sender.get("username"), config.DEFAULT_PLAN)
+
+        payment = message.get("successful_payment")
+        if payment:
+            self.on_successful_payment(chat_id, uid, payment)
+            return
 
         if verdict == "claim":
             self.claim(chat_id, uid)
@@ -346,6 +657,24 @@ class Bot:
             self._quiet(self.tg.send_message, chat_id, body)
         elif command == "/plan":
             self.on_plan(chat_id, uid)
+        elif command == "/subscribe":
+            self.on_subscribe(chat_id, uid, reply_to)
+        elif command == "/terms":
+            self._quiet(
+                self.tg.send_message,
+                chat_id,
+                strings.TERMS.format(days=config.SUB_DAYS),
+                reply_to,
+            )
+        elif command == "/paysupport":
+            self._quiet(
+                self.tg.send_message,
+                chat_id,
+                strings.PAYSUPPORT.format(owner=config.OWNER_USERNAME),
+                reply_to,
+            )
+        elif command == "/refund":
+            self.on_refund(chat_id, uid, text, reply_to)
         elif command == "/admin":
             self.on_admin(chat_id, uid)
         elif command == "/cancel":
@@ -436,7 +765,10 @@ class Bot:
             used_today = self.store.count_today(uid)
             allowed, _reason = entitlement_check(user, used_today)
             if not allowed:
-                self.offer_unlock(chat_id, uid, used_today)
+                if config.AD_GATE_MODE == "off":
+                    self.offer_subscribe(chat_id, uid, used_today)
+                else:
+                    self.offer_unlock(chat_id, uid, used_today)
                 return
             cap = plan_status(user, used_today)["max_height"]
             if height and height > cap:
@@ -834,8 +1166,11 @@ def main() -> int:
     bot.username = me.get("username") or ""
     start_web_server(bot.store, tg)
     bot.register_menu_button()
+    bot.register_commands()
 
-    if config.ALLOWED_IDS:
+    if config.PUBLIC_MODE:
+        who = "public - anyone may use it, free tier applies"
+    elif config.ALLOWED_IDS:
         who = f"allowlist {sorted(config.ALLOWED_IDS)}"
     elif config.PAIRING_MODE and not bot.store.get_kv("owner_id"):
         if not config.PAIRING_CODE:
