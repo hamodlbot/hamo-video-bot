@@ -43,3 +43,29 @@
 ## لو موقع رفض التحميل
 
 البوت هيقولك اسم الموقع والسبب. لو يوتيوب، ده معناه إن السيرفر محتاج بروكسي — مش حاجة انت تعملها.
+
+## Not active: the Telegram Stars subscription (2026-12-15)
+
+`bot.py`, `store.py`, `entitlement.py` and `strings.py` in this repo contain a
+complete Telegram Stars subscription: `/subscribe` (30-day invoice in Stars),
+pre-checkout validation, `successful_payment` handling that extends rather than
+double-charges, Telegram's own canceled/active/failed subscription updates,
+`/plan` for subscribers and free users, subscriber and Stars totals in
+`/admin`, an owner-only `/refund`, plus `/terms` and `/paysupport`.
+
+**It is committed but never deployed, and it is switched off by design.** The
+running service is the previous build (`1c8a631`): private to the owner, ad gate
+off, unlimited downloads. Nothing needs to be done to keep it that way.
+
+What would change if it were ever turned on:
+
+- With the ad gate off, "off" would mean *free tier only* (3 downloads a day at
+  720p) instead of unlimited for everyone. The owner stays unlimited either way.
+- `SUB_PRICE_STARS` (default 250) sets the price; 250 Stars nets about 3.25 USD
+  at Telegram's published reward rate of 0.013 USD per Star (Bot Platform
+  Developer Terms 6.2.4).
+- `PUBLIC_MODE=1` opens the bot beyond `ALLOWED_USER_IDS`; without it only the
+  allowlisted owner can use the bot.
+
+Tests for it live in `tests/test_subscription.py` (41 checks) and pass; they
+touch no network.
