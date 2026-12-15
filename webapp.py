@@ -81,6 +81,8 @@ def validate_init_data(init_data: str, bot_token: str, max_age_sec: int | None =
 # ---------------------------------------------------------------- the flow
 def begin(store, init_data: str, session: str, bot_token: str) -> dict:
     """Validate everything and mark the session started."""
+    if config.AD_GATE_MODE == "off":
+        raise InitDataError("ads are switched off")
     fields = validate_init_data(init_data, bot_token)
     uid = int(fields["user_obj"]["id"])
     row = store.get_session(session)
@@ -276,5 +278,21 @@ PAGE = """<!doctype html>
 """
 
 
-def page_html(block_id: str) -> str:
+OFF_PAGE = """<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>body{margin:0;padding:28px 20px;font-family:system-ui,Tahoma,sans-serif;background:var(--tg-theme-bg-color,#fff);color:var(--tg-theme-text-color,#111)}
+h1{font-size:19px;margin:0 0 10px}p{line-height:1.7;color:var(--tg-theme-hint-color,#555)}</style>
+</head><body>
+<h1>الإعلانات مقفولة دلوقتي</h1>
+<p>البوت شغال من غير أي إعلان، وكل التحميلات مفتوحة.</p>
+<p>ابعت اللينك في الشات وهينزّل عادي.</p>
+<script>if(window.Telegram&&Telegram.WebApp){Telegram.WebApp.ready();Telegram.WebApp.expand();}</script>
+</body></html>"""
+
+
+def page_html(block_id: str, enabled: bool = True) -> str:
+    if not enabled:
+        return OFF_PAGE
     return PAGE.replace("%BLOCK_ID%", block_id or "")

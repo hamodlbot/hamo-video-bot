@@ -103,7 +103,14 @@ class Bot:
 
     # -- free tier, rewarded ad, plan, admin ------------------------------
     def register_menu_button(self):
-        """Point the chat menu button at the unlock mini app."""
+        """Point the chat menu button at the unlock mini app (gate on only)."""
+        if config.AD_GATE_MODE == "off":
+            try:
+                self.tg.call("setChatMenuButton", {"menu_button": {"type": "commands"}})
+                log.info("ad gate is off; menu button reset to commands")
+            except TelegramError as exc:
+                log.warning("could not reset the menu button: %s", exc)
+            return
         if not config.PUBLIC_URL:
             log.info("PUBLIC_URL is empty; menu button left alone")
             return
@@ -708,7 +715,9 @@ class AppHandler(BaseHTTPRequestHandler):
             return self._send(200, "ok")
         if path == "/unlock":
             return self._send(
-                200, webapp.page_html(config.ADSGRAM_BLOCK_ID), "text/html; charset=utf-8"
+                200,
+                webapp.page_html(config.ADSGRAM_BLOCK_ID, enabled=config.AD_GATE_MODE != "off"),
+                "text/html; charset=utf-8",
             )
         return self._send(404, "not found")
 
