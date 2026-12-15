@@ -1,0 +1,95 @@
+"""All settings come from environment variables so the same code runs
+locally, in Docker, and on the hosting platform without edits."""
+
+import os
+
+
+def _int(name: str, default: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    try:
+        return int(raw)
+    except ValueError:
+        return default
+
+
+def _ids(name: str) -> set:
+    raw = os.environ.get(name, "")
+    out = set()
+    for piece in raw.replace(" ", "").split(","):
+        if piece.lstrip("-").isdigit():
+            out.add(int(piece))
+    return out
+
+
+# --- Telegram ---------------------------------------------------------------
+BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
+
+# Override only if you run your own Bot API server (that is what lifts the
+# 50 MB upload limit to 2 GB). Left alone, it talks to Telegram directly.
+API_BASE = os.environ.get("TELEGRAM_API_BASE", "https://api.telegram.org").rstrip("/")
+
+# Only these Telegram user ids may use the bot. Empty = the bot answers
+# everyone with their own id and refuses to download (safe first boot).
+ALLOWED_IDS = _ids("ALLOWED_USER_IDS")
+
+# Running on your own laptop: the bot stays inert until someone sends the
+# pairing code printed in the terminal window. That first message binds the
+# bot to that numeric Telegram id for good. Off by default, and never used
+# together with ALLOWED_USER_IDS.
+PAIRING_MODE = os.environ.get("PAIRING_MODE", "").strip().lower() in ("1", "true", "yes")
+PAIRING_CODE = os.environ.get("PAIRING_CODE", "").strip()
+
+# Dormant switch for a future server deployment, where a datacenter IP makes
+# YouTube and Instagram refuse anonymous downloads. Nothing in the delivered
+# laptop build turns this on, and no user-facing text mentions it.
+ALLOW_COOKIE_UPLOAD = os.environ.get("ALLOW_COOKIE_UPLOAD", "").strip().lower() in ("1", "true", "yes")
+
+# --- Files and limits -------------------------------------------------------
+DATA_DIR = os.environ.get("DATA_DIR", "/data")
+COOKIES_FILE = os.path.join(DATA_DIR, "cookies.txt")
+DB_PATH = os.path.join(DATA_DIR, "bot.db")
+
+# Telegram's hard cap for files a bot uploads is 50 MB.
+MAX_UPLOAD_MB = _int("MAX_UPLOAD_MB", 50)
+# What we aim for, so the upload does not fail at the last second.
+SAFE_TARGET_MB = _int("SAFE_TARGET_MB", 46)
+# Refuse absurdly long videos (2 hours by default).
+MAX_DURATION_SEC = _int("MAX_DURATION_SEC", 7200)
+# One download may not run longer than this.
+DOWNLOAD_TIMEOUT_SEC = _int("DOWNLOAD_TIMEOUT_SEC", 900)
+# How many downloads run at the same time (free hosts have ~0.1 CPU).
+MAX_CONCURRENT_DOWNLOADS = _int("MAX_CONCURRENT_DOWNLOADS", 2)
+# Delete leftovers older than this on boot.
+TMP_MAX_AGE_SEC = _int("TMP_MAX_AGE_SEC", 6 * 3600)
+
+# --- Web server (needed by Render and other web hosts) ----------------------
+PORT = _int("PORT", 8080)
+# 0.0.0.0 on a host; 127.0.0.1 on a laptop so Windows does not ask about the
+# firewall every time.
+HEALTH_HOST = os.environ.get("HEALTH_HOST", "0.0.0.0").strip() or "0.0.0.0"
+
+# --- proxy (dormant) ------------------------------------------------------
+# A datacenter IP is refused by YouTube at the page level, so a server
+# deployment needs a residential/mobile proxy to download from YouTube.
+# Set PROXY_URL (http://user:pass@host:port or socks5://...) to route yt-dlp
+# through it. Empty = direct connection.
+PROXY_URL = os.environ.get("PROXY_URL", "").strip()
+
+# --- ffmpeg ---------------------------------------------------------------
+# Only needed on Windows, where ffmpeg is not already installed: run.py puts
+# it in ./bin and points here.
+FFMPEG_DIR = os.environ.get("FFMPEG_DIR", "").strip()
+
+# --- Logging ----------------------------------------------------------------
+LOG_LEVEL = os.environ.get("LOG_LEVEL", "INFO").upper()
+
+# --- Product seams (see entitlement.py) -------------------------------------
+# Every user starts on this plan. Nothing here charges money.
+DEFAULT_PLAN = os.environ.get("DEFAULT_PLAN", "free")
+# Per-plan daily download allowance. 0 = unlimited.
+PLAN_DAILY_LIMIT = {
+    "free": _int("FREE_DAILY_LIMIT", 0),
+    "pro": 0,
+}
+
+BOT_VERSION = "1.0.0"

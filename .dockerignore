@@ -1,0 +1,11 @@
+.venv/
+venv/
+data/
+bin/
+config.env
+.env
+ffmpeg.zip
+__pycache__/
+*.pyc
+tests/
+.git/

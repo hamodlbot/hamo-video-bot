@@ -1,0 +1,113 @@
+"""Every word the user reads lives here, in Egyptian Arabic.
+Keep it warm and short, the way Hamo writes.
+
+Nothing here mentions cookies in the delivered build: the cookie import is
+dormant (config.ALLOW_COOKIE_UPLOAD) and its strings are only used if someone
+turns that on for a server deployment.
+"""
+
+
+def welcome(bot_name: str) -> str:
+    return (
+        "أهلاً بيك 👋\n"
+        f"أنا {bot_name}، بوت التحميل بتاعك.\n\n"
+        "ابعتلي أي لينك فيديو وأنا أنزّله وأبعتهولك جاهز ترفعه تاني:\n"
+        "يوتيوب • شورتس • فيسبوك • انستجرام • تيك توك • X • وأي حاجة تانية\n\n"
+        "/help — كل الأوامر"
+    )
+
+
+HELP = (
+    "الأوامر:\n"
+    "/id — يقولك الـ ID بتاعك على تيليجرام\n"
+    "/stats — استهلاكك (عدد الفيديوهات والحجم)\n"
+    "/cancel — يوقف التحميل اللي شغال\n"
+    "/help — الرسالة دي\n\n"
+    "وابعت أي لينك على طول، مش محتاج أي أمر."
+)
+
+NOT_ALLOWED = (
+    "البوت ده خاص، ومش مسموح لك تستخدمه.\n"
+    "الـ ID بتاعك على تيليجرام: {uid}"
+)
+
+ASK_FOR_LINK = "ابعتلي لينك الفيديو وأنا أتصرّف 😄"
+
+QUEUED = "استلمت اللينك، بدأت التحميل…"
+BUSY = "في تحميل شغال عندك بالفعل. استنى يخلص أو ابعت /cancel."
+
+PROGRESS = (
+    "⏬ بنزّل: {pct}%\n"
+    "{done} من {total}\n"
+    "السرعة: {speed}\n"
+    "باقي: {eta}"
+)
+PROGRESS_UNKNOWN = "⏬ بنزّل… {done} نزلوا لحد دلوقتي"
+
+PROCESSING = "🔧 بجهّز الملف…"
+UPLOADING = "📤 بأبعتلك الملف…"
+
+DONE_CAPTION = "{title}\n{quality} • {size}"
+
+TOO_BIG = (
+    "نزّلت الفيديو، بس حجمه {size} — وتيليجرام بيسمح للبوتات بـ {limit} ميجا بس.\n\n"
+    "أقدر أعملك إيه؟"
+)
+BTN_LOWER = "أرسله بجودة أقل ({quality})"
+BTN_AUDIO = "أرسل الصوت بس (M4A)"
+BTN_CANCEL = "خلاص، بلاش"
+
+DOWNLOADING_LOWER = "بنزّل نسخة أخف ({quality})…"
+
+ERR_GENERIC = "معلش، التحميل فشل.\n\nالسبب: {reason}"
+ERR_BOT_CHECK = (
+    "يوتيوب رفض التحميل من الشبكة دي (بيقول: «تأكد إنك مش بوت»).\n\n"
+    "جرّب تاني بعد شوية. لو بتستخدم VPN أو شبكة شركة، اقفلها وجرّب."
+)
+ERR_LOGIN = (
+    "الموقع ده عايز تسجيل دخول عشان يديك الفيديو، ومش بيرضى يديه لبوت.\n\n"
+    "جرّب لينك تاني، أو نزّله من المتصفح على جهازك."
+)
+ERR_PRIVATE = "الفيديو ده خاص أو محذوف، مش قادر أوصله."
+ERR_UNSUPPORTED = "اللينك ده مش مدعوم، أو مش فيه فيديو."
+ERR_LIVE = "ده بث مباشر، مش هينفع أحمّله كملف."
+ERR_TOO_LONG = "الفيديو طويل جداً ({minutes} دقيقة). الحد الأقصى {limit} دقيقة."
+ERR_TIMEOUT = "التحميل خد وقت أطول من اللازم ووقف. جرّب تاني أو بجودة أقل."
+ERR_CANCELLED = "اتلغى التحميل."
+ERR_TOO_BIG_EVEN_LOW = (
+    "حتى أقل جودة طلعت {size}، أكبر من حد تيليجرام ({limit} ميجا).\n"
+    "الفيديو ده طويل جداً على البوت."
+)
+
+STATS = (
+    "استهلاكك:\n"
+    "الفيديوهات: {count}\n"
+    "الحجم الكلي: {size}\n"
+    "الخطة: {plan}"
+)
+
+UNKNOWN_COMMAND = "مش فاهم الأمر ده. اكتب /help."
+NO_URL_IN_MESSAGE = "مفيش لينك في الرسالة. ابعتلي لينك الفيديو."
+CANCELLED_NOTHING = "مفيش تحميل شغال أصلاً."
+
+QUALITY_LINE = "{height}p"
+QUALITY_AUDIO = "صوت"
+
+OWNER_CLAIMED = (
+    "تم ✅\n"
+    "البوت بقى بتاعك انت بس، ومحدش تاني يقدر يستخدمه.\n\n"
+    "ابعتلي أي لينك فيديو وأنا أنزّله وأبعتهولك."
+)
+
+PAIRING_NEEDED = "البوت لسه مش متفعّل. اكتب الكود اللي ظهر في الشاشة السودا."
+
+SITE_LINE = "الموقع: {site}\n\n"
+
+# --- dormant: only used when config.ALLOW_COOKIE_UPLOAD is switched on -----
+COOKIES_HELP = (
+    "ابعت ملف cookies.txt كـ Document وأنا هستخدمه في التحميلات."
+)
+ERR_COOKIES_OK = "تمام، حفظت الملف ✅"
+ERR_COOKIES_BAD = "الملف ده مش شكله ملف كوكيز (Netscape cookies.txt)."
+COOKIES_CLEARED = "مسحت ملف الكوكيز."
+ERR_NO_COOKIES = "مفيش ملف كوكيز محفوظ."

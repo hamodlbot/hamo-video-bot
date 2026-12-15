@@ -1,0 +1,8 @@
+.env
+config.env
+data/
+*.db
+cookies.txt
+__pycache__/
+*.pyc
+bin/

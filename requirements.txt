@@ -1,0 +1,3 @@
+# The only third-party packages. Everything else is the Python standard library.
+# curl-cffi is what makes TikTok and Instagram answer at all (browser impersonation).
+yt-dlp[default,curl-cffi]>=2026.10.21

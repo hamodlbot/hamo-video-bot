@@ -1,0 +1,36 @@
+# Render blueprint: one free Docker web service.
+#
+# Import this repository in Render, and it creates the service for you.
+# The two secrets are not in this file on purpose - Render asks for them in
+# the dashboard when you import.
+services:
+  - type: web
+    name: hamo-video-bot
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeploy: false
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: ALLOWED_USER_IDS
+        sync: false
+      - key: DATA_DIR
+        value: /data
+      - key: PORT
+        value: "8080"
+      - key: MAX_UPLOAD_MB
+        value: "50"
+      - key: MAX_CONCURRENT_DOWNLOADS
+        value: "2"
+      # Optional: route downloads through a residential proxy. YouTube
+      # refuses a datacenter IP at the page level, so this is the only way
+      # YouTube works on a host. Empty = direct.
+      - key: PROXY_URL
+        sync: false
+      # Optional fallback: with no ALLOWED_USER_IDS and this set to 1, the
+      # bot prints a pairing code in the logs and stays silent until it is
+      # sent. Useful if the service is ever rebuilt from scratch.
+      - key: PAIRING_MODE
+        sync: false
