@@ -54,7 +54,10 @@ class Telegram:
 
     # -- plain JSON calls ------------------------------------------------
     def call(self, method: str, params: dict | None = None, timeout: float = 60):
-        body = json.dumps(params or {}).encode("utf-8")
+        # Telegram rejects explicit nulls (e.g. "reply_markup": null), so drop
+        # every unset parameter instead of sending it.
+        clean = {k: v for k, v in (params or {}).items() if v is not None}
+        body = json.dumps(clean).encode("utf-8")
         req = urllib.request.Request(
             self._url(method), data=body, headers={"Content-Type": "application/json"}
         )
