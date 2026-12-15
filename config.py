@@ -104,6 +104,22 @@ UNLOCK_BONUS_DOWNLOADS = _int("UNLOCK_BONUS_DOWNLOADS", 3)
 PLAN_DAILY_LIMIT["free"] = FREE_DAILY_LIMIT
 UNLOCK_HOURS = _int("UNLOCK_HOURS", 24)
 
+# --- how the ad gate behaves (one value flips the whole policy) ------------
+# every_3_from_start: one rewarded ad before the first download, then one ad
+#                     for every AD_CREDITS_PER_AD downloads after that.
+# free_first_3:       FREE_DAILY_LIMIT free downloads a day, then an ad buys
+#                     AD_CREDITS_PER_AD more for UNLOCK_HOURS hours.
+# off:                no ad gate at all.
+AD_GATE_MODE = os.environ.get("AD_GATE_MODE", "every_3_from_start").strip().lower()
+AD_GATE_MODES = ("every_3_from_start", "free_first_3", "off")
+if AD_GATE_MODE not in AD_GATE_MODES:
+    AD_GATE_MODE = "every_3_from_start"
+
+# Downloads bought by one completed ad, and the pause between two ads so the
+# same person cannot farm the slot.
+AD_CREDITS_PER_AD = _int("AD_CREDITS_PER_AD", 3)
+AD_CREDITS_COOLDOWN_SEC = _int("AD_CREDITS_COOLDOWN_SEC", 60)
+
 # --- mini app (the unlock page) -------------------------------------------
 # Public HTTPS base URL of this service, e.g. https://bot.up.railway.app.
 # Railway sets RAILWAY_PUBLIC_DOMAIN, so it works without extra setup.

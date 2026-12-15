@@ -123,9 +123,13 @@ class Bot:
             log.warning("could not set the menu button: %s", exc)
 
     def offer_unlock(self, chat_id: int, uid: int, used_today: int, reply_to=None):
-        """Tell the user the cap is hit and, when possible, offer the ad."""
+        """Ask for one rewarded ad, in whatever way the gate mode needs."""
         st = plan_status(self.store.get_user(uid), used_today)
-        if not (config.PUBLIC_URL and st["can_unlock"]):
+        credits = config.AD_CREDITS_PER_AD
+        if not config.PUBLIC_URL:
+            self._quiet(self.tg.send_message, chat_id, strings.UNLOCK_START_FAILED, reply_to)
+            return
+        if not st["can_unlock"]:
             self._quiet(
                 self.tg.send_message,
                 chat_id,
@@ -136,19 +140,32 @@ class Bot:
         token = secrets.token_urlsafe(24)
         self.store.create_session(uid, token, config.UNLOCK_SESSION_TTL_SEC)
         url = f"{config.PUBLIC_URL}/unlock?s={token}"
+        if config.AD_GATE_MODE == "every_3_from_start":
+            body = (strings.GATE_FIRST_AD if st["used"] == 0 else strings.GATE_MORE_AD).format(
+                credits=credits
+            )
+        else:
+            body = strings.CAP_MESSAGE.format(limit=st["limit"])
         markup = {
-            "inline_keyboard": [[{"text": strings.UNLOCK_BTN, "web_app": {"url": url}}]]
+            "inline_keyboard": [
+                [{"text": strings.GATE_BTN.format(credits=credits), "web_app": {"url": url}}]
+            ]
         }
-        self._quiet(
-            self.tg.send_message,
-            chat_id,
-            strings.CAP_MESSAGE.format(limit=st["limit"]),
-            reply_to,
-            markup,
-        )
+        self._quiet(self.tg.send_message, chat_id, body, reply_to, markup)
 
     def on_plan(self, chat_id: int, uid: int):
-        st = plan_status(self.store.get_user(uid), self.store.count_today(uid))
+        user = self.store.get_user(uid)
+        st = plan_status(user, self.store.count_today(uid))
+        if config.AD_GATE_MODE == "every_3_from_start":
+            credits = self.store.ad_credits(uid)
+            body = strings.PLAN_LINE.format(
+                plan=st["plan"], used=st["used"], limit=st["limit"] or "—", height=st["max_height"]
+            )
+            body += strings.PLAN_CREDITS.format(credits=credits)
+            if credits <= 0:
+                body += strings.PLAN_NEEDS_AD
+            self._quiet(self.tg.send_message, chat_id, body)
+            return
         body = strings.PLAN_LINE.format(
             plan=st["plan"], used=st["used"], limit=st["limit"], height=st["max_height"]
         )
@@ -424,6 +441,8 @@ class Bot:
             self._quiet(self.tg.call, "deleteMessage", {"chat_id": chat_id, "message_id": progress_id})
             self.store.add_usage(uid, size)
             self.store.log_download(uid, url, site_of(url), True, size, time.time() - started, used_height)
+            if config.AD_GATE_MODE == "every_3_from_start":
+                self.store.consume_ad_credit(uid)
             log.info("sent %s (%s) to %s in %.1fs", downloader.human_size(size), used_height, uid, time.time() - started)
         except downloader.Cancelled:
             if progress_id:
@@ -682,7 +701,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 return self._send(200, json.dumps(result), "application/json")
             if path == "/api/unlock/complete":
                 result = webapp.complete(WEB["store"], init_data, session, config.BOT_TOKEN)
-                self._notify(result["uid"], result["access_until"])
+                self._notify(result)
                 return self._send(
                     200,
                     json.dumps({"ok": True, "access_until": result["access_until"]}),
@@ -702,16 +721,22 @@ class AppHandler(BaseHTTPRequestHandler):
                 500, json.dumps({"ok": False, "error": "server error"}), "application/json"
             )
 
-    def _notify(self, uid: int, until_iso: str):
+    def _notify(self, result: dict):
         tg = WEB["tg"]
         if not tg:
             return
+        uid = result["uid"]
+        if "credits" in result:
+            text = strings.GATE_CONFIRMED.format(credits=result["credits"])
+        else:
+            until_iso = result.get("access_until", "")
+            try:
+                when = datetime.fromisoformat(until_iso).astimezone().strftime("%Y-%m-%d %H:%M")
+            except ValueError:
+                when = until_iso
+            text = strings.UNLOCK_CONFIRMED.format(until=when)
         try:
-            when = datetime.fromisoformat(until_iso).astimezone().strftime("%Y-%m-%d %H:%M")
-        except ValueError:
-            when = until_iso
-        try:
-            tg.send_message(uid, strings.UNLOCK_CONFIRMED.format(until=when))
+            tg.send_message(uid, text)
         except TelegramError as exc:
             log.warning("could not send unlock confirmation: %s", exc)
 

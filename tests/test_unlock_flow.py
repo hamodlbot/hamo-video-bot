@@ -56,6 +56,7 @@ def rewind_start(st, token, seconds):
 
 def run():
     failures = []
+    config.AD_GATE_MODE = "free_first_3"  # the mode these first checks describe
 
     def check(name, cond, detail=""):
         print(("PASS " if cond else "FAIL ") + name + (f" — {detail}" if detail and not cond else ""))
@@ -145,6 +146,36 @@ def run():
         check("completion without start refused", False)
     except webapp.InitDataError:
         check("completion without start refused", True)
+
+    # --- gate modes ------------------------------------------------------
+    config.AD_GATE_MODE = "every_3_from_start"
+    st5 = fresh_store()
+    st5.touch_user(UID, "tester", "free")
+    check("mode: no credits means an ad", entitlement.check(st5.get_user(UID), 0)[0] is False)
+    tok = "s-gate"
+    st5.create_session(UID, tok, config.UNLOCK_SESSION_TTL_SEC)
+    webapp.begin(st5, make_init_data(), tok, TOKEN)
+    rewind_start(st5, tok, config.UNLOCK_MIN_COMPLETE_SEC + 2)
+    out = webapp.complete(st5, make_init_data(), tok, TOKEN)
+    check("mode: ad grants 3 credits", out.get("credits") == 3, str(out))
+    check("mode: credit allows a download", entitlement.check(st5.get_user(UID), 0)[0] is True)
+    for _ in range(3):
+        st5.consume_ad_credit(UID)
+    check("mode: credits run out", entitlement.check(st5.get_user(UID), 0)[0] is False)
+    check("mode: cooldown blocks an instant second ad", st5.last_unlock(UID) is not None)
+    tok2 = "s-gate-2"
+    st5.create_session(UID, tok2, config.UNLOCK_SESSION_TTL_SEC)
+    webapp.begin(st5, make_init_data(), tok2, TOKEN)
+    rewind_start(st5, tok2, 30)
+    try:
+        webapp.complete(st5, make_init_data(), tok2, TOKEN)
+        check("mode: cooldown enforced", False)
+    except webapp.InitDataError as exc:
+        check("mode: cooldown enforced", "cooling" in str(exc), str(exc))
+
+    config.AD_GATE_MODE = "off"
+    check("mode off: no ad needed", entitlement.check(st5.get_user(UID), 99)[0] is True)
+    config.AD_GATE_MODE = "free_first_3"
 
     print()
     if failures:

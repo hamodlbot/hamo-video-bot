@@ -119,6 +119,30 @@ def complete(store, init_data: str, session: str, bot_token: str) -> dict:
     if elapsed < config.UNLOCK_MIN_COMPLETE_SEC:
         raise InitDataError("too fast")
 
+    mode = config.AD_GATE_MODE
+    if mode == "off":
+        raise InitDataError("ads are switched off")
+
+    if mode == "every_3_from_start":
+        last = store.last_unlock(uid)
+        if last and last.get("ts"):
+            try:
+                last_dt = datetime.fromisoformat(last["ts"])
+                if last_dt.tzinfo is None:
+                    last_dt = last_dt.replace(tzinfo=timezone.utc)
+            except ValueError:
+                last_dt = None
+            if last_dt and (
+                datetime.now(timezone.utc) - last_dt
+            ).total_seconds() < config.AD_CREDITS_COOLDOWN_SEC:
+                raise InitDataError("cooling down")
+        if not store.use_session(session):
+            raise InitDataError("already completed")
+        credits = store.add_ad_credits(uid, config.AD_CREDITS_PER_AD)
+        store.log_unlock(uid, session, config.ADSGRAM_BLOCK_ID or None, "")
+        log.info("ad completed for %s: %s credits (session %s)", uid, credits, session[:8])
+        return {"ok": True, "credits": credits, "uid": uid}
+
     current = store.access_until(uid)
     if current:
         try:

@@ -56,6 +56,7 @@ def call(base, path, payload=None):
 def main():
     config.BOT_TOKEN = TOKEN
     config.ADSGRAM_BLOCK_ID = "block-123"
+    config.AD_GATE_MODE = "every_3_from_start"
     path = os.path.join(tempfile.mkdtemp(), "bot.db")
     st = store_mod.Store(path)
     st.touch_user(UID, "t", "free")
@@ -99,7 +100,7 @@ def main():
     status, body = call(base, "/api/unlock/complete", {"init_data": init_data(), "session": token})
     check("completion accepted", status == 200 and json.loads(body)["ok"] is True, f"{status} {body[:80]}")
     check("bot told the user", any("تم" in text for _, text in fake.sent), str(fake.sent))
-    check("window stored", bool(st.access_until(UID)))
+    check("credits granted", st.ad_credits(UID) == config.AD_CREDITS_PER_AD, str(st.ad_credits(UID)))
 
     status, body = call(base, "/api/unlock/complete", {"init_data": init_data(), "session": token})
     check("replay refused", status == 403, f"{status} {body[:80]}")

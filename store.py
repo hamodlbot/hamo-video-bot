@@ -86,6 +86,8 @@ class Store:
         with self._connect() as conn:
             conn.executescript(SCHEMA)
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)")}
+            if "ad_credits" not in cols:
+                conn.execute("ALTER TABLE users ADD COLUMN ad_credits INTEGER NOT NULL DEFAULT 0")
             if "access_until" not in cols:
                 # Window bought with a rewarded ad (or a subscription later).
                 conn.execute("ALTER TABLE users ADD COLUMN access_until TEXT")
@@ -198,6 +200,31 @@ class Store:
                 "UPDATE users SET access_until = ? WHERE telegram_id = ?",
                 (iso_ts, telegram_id),
             )
+
+    def ad_credits(self, telegram_id: int) -> int:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT ad_credits FROM users WHERE telegram_id = ?", (telegram_id,)
+            ).fetchone()
+        return int(row["ad_credits"]) if row and row["ad_credits"] is not None else 0
+
+    def add_ad_credits(self, telegram_id: int, n: int) -> int:
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "UPDATE users SET ad_credits = COALESCE(ad_credits, 0) + ? WHERE telegram_id = ?",
+                (n, telegram_id),
+            )
+        return self.ad_credits(telegram_id)
+
+    def consume_ad_credit(self, telegram_id: int) -> bool:
+        """Spend one credit; False when the user has none."""
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE users SET ad_credits = ad_credits - 1"
+                " WHERE telegram_id = ? AND COALESCE(ad_credits, 0) > 0",
+                (telegram_id,),
+            )
+        return cur.rowcount == 1
 
     def create_session(self, telegram_id: int, token: str, ttl_sec: int) -> dict:
         created = datetime.now(timezone.utc)

@@ -153,3 +153,18 @@ ADMIN_USER_ROW = "• {uid} {name} — {downloads} تحميل، {unlocks} فتح
 ADMIN_NO_USERS = "مفيش مستخدمين لسه."
 NOT_ADMIN = "الأمر ده لصاحب البوت بس."
 MENU_BUTTON_TEXT = "فتح البوت"
+
+# --- ad gate messages (mode aware) ----------------------------------------
+GATE_FIRST_AD = (
+    "عشان تنزّل أول فيديو، اتفرّج على إعلان واحد قصير 🎬\n"
+    "بعد كده هتفتحلك {credits} تحميلات."
+)
+GATE_MORE_AD = (
+    "خلصت الـ {credits} تحميلات بتوعك 🙂\n"
+    "اتفرّج على إعلان واحد وهيفتحلك {credits} تحميلات كمان."
+)
+GATE_BTN = "اتفرّج على إعلان وافتح {credits} تحميلات 🎬"
+GATE_CONFIRMED = "تم ✅ فتحتلك {credits} تحميلات. ابعت اللينك اللي عايزه."
+GATE_COOLING = "استنى شوية صغيرة قبل ما تفتح تاني."
+PLAN_CREDITS = "\nعندك {credits} تحميلات متاحة"
+PLAN_NEEDS_AD = "\nمحتاج إعلان واحد عشان تكمّل"

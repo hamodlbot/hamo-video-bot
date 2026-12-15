@@ -74,9 +74,41 @@ def status(user: dict | None, used_today: int) -> dict:
     }
 
 
-def check(user: dict | None, used_today: int) -> tuple[bool, str | None]:
-    """Return (allowed, reason). Reason is Arabic, shown to the user."""
+def gate_status(user: dict | None, used_today: int) -> dict:
+    """Where the user stands under the configured ad gate.
+
+    One config value (config.AD_GATE_MODE) decides the whole policy:
+      every_3_from_start - credits bought with ads; zero credits = show the ad
+      free_first_3       - daily allowance first, then the ad for a 24h window
+      off                - no gate at all
+    """
+    mode = config.AD_GATE_MODE
     st = status(user, used_today)
+    credits = int((user or {}).get("ad_credits") or 0)
+    out = dict(st)
+    out["mode"] = mode
+    out["credits"] = credits
+    if mode == "off":
+        out.update(needs_ad=False, can_download=True, limit=0, remaining=10 ** 6, can_unlock=False)
+    elif mode == "free_first_3":
+        out.update(
+            needs_ad=(not st["can_download"]) and st["can_unlock"],
+            can_download=st["can_download"],
+        )
+    else:  # every_3_from_start
+        out.update(
+            needs_ad=credits <= 0,
+            can_download=credits > 0,
+            limit=0,
+            remaining=credits,
+            can_unlock=credits <= 0,
+        )
+    return out
+
+
+def check(user: dict | None, used_today: int) -> tuple[bool, str | None]:
+    """Return (allowed, reason). Reason is "ad" when the gate wants an ad."""
+    st = gate_status(user, used_today)
     if st["can_download"]:
         return True, None
-    return False, "cap"
+    return False, "ad" if st["needs_ad"] else "cap"
