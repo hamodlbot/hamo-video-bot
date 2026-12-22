@@ -15,8 +15,6 @@ import sqlite3
 import threading
 from datetime import datetime, timedelta, timezone
 
-import config
-
 log = logging.getLogger(__name__)
 
 SCHEMA = """
@@ -73,34 +71,6 @@ CREATE TABLE IF NOT EXISTS kv (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
-
-CREATE TABLE IF NOT EXISTS subscriptions (
-    telegram_id    INTEGER PRIMARY KEY,
-    status         TEXT NOT NULL DEFAULT 'active',
-    auto_renew     INTEGER NOT NULL DEFAULT 1,
-    charge_id      TEXT,
-    last_charge_id TEXT,
-    started_ts     TEXT NOT NULL,
-    expires_ts     TEXT NOT NULL,
-    stars_total    INTEGER NOT NULL DEFAULT 0,
-    updated_ts     TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS payments (
-    id                   INTEGER PRIMARY KEY AUTOINCREMENT,
-    telegram_id          INTEGER NOT NULL,
-    ts                   TEXT NOT NULL,
-    kind                 TEXT NOT NULL,
-    stars                INTEGER NOT NULL DEFAULT 0,
-    charge_id            TEXT,
-    provider_charge_id   TEXT,
-    payload              TEXT,
-    expires_ts           TEXT,
-    note                 TEXT
-);
-
-CREATE INDEX IF NOT EXISTS idx_payments_user_ts ON payments (telegram_id, ts);
-CREATE INDEX IF NOT EXISTS idx_payments_ts ON payments (ts);
 """
 
 
@@ -332,191 +302,6 @@ class Store:
             ).fetchone()
         return dict(row) if row else None
 
-    # -- Telegram Stars subscription --------------------------------------
-    def get_subscription(self, telegram_id: int) -> dict | None:
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT * FROM subscriptions WHERE telegram_id = ?", (telegram_id,)
-            ).fetchone()
-        return dict(row) if row else None
-
-    def grant_subscription(
-        self,
-        telegram_id: int,
-        expires_ts: str,
-        charge_id: str | None = None,
-        last_charge_id: str | None = None,
-        stars: int = 0,
-        auto_renew: bool = True,
-    ) -> dict:
-        """Make the paid window live: one row per user, plus the user's plan.
-
-        expires_ts is the new end of the paid window, already worked out by
-        the caller (Telegram's own date, or an extension on top of it).
-        """
-        now = _now()
-        with self._lock, self._connect() as conn:
-            row = conn.execute(
-                "SELECT * FROM subscriptions WHERE telegram_id = ?", (telegram_id,)
-            ).fetchone()
-            if row is None:
-                conn.execute(
-                    "INSERT INTO subscriptions (telegram_id, status, auto_renew, charge_id,"
-                    " last_charge_id, started_ts, expires_ts, stars_total, updated_ts)"
-                    " VALUES (?, 'active', ?, ?, ?, ?, ?, ?, ?)",
-                    (
-                        telegram_id,
-                        1 if auto_renew else 0,
-                        charge_id,
-                        last_charge_id,
-                        now,
-                        expires_ts,
-                        stars,
-                        now,
-                    ),
-                )
-            else:
-                conn.execute(
-                    "UPDATE subscriptions SET status = 'active', auto_renew = ?,"
-                    " charge_id = COALESCE(?, charge_id),"
-                    " last_charge_id = COALESCE(?, last_charge_id),"
-                    " expires_ts = ?, stars_total = COALESCE(stars_total, 0) + ?, updated_ts = ?"
-                    " WHERE telegram_id = ?",
-                    (
-                        1 if auto_renew else 0,
-                        charge_id,
-                        last_charge_id,
-                        expires_ts,
-                        stars,
-                        now,
-                        telegram_id,
-                    ),
-                )
-            cur = conn.execute(
-                "UPDATE users SET plan = ?, plan_expires_at = ? WHERE telegram_id = ?",
-                (config.SUB_PLAN, expires_ts, telegram_id),
-            )
-            if cur.rowcount == 0:
-                # Paid before the row existed (e.g. a forwarded invoice link).
-                conn.execute(
-                    "INSERT INTO users (telegram_id, username, first_seen, last_seen, plan,"
-                    " plan_expires_at) VALUES (?, NULL, ?, ?, ?, ?)",
-                    (telegram_id, now, now, config.SUB_PLAN, expires_ts),
-                )
-        return self.get_subscription(telegram_id) or {}
-
-    def set_subscription_state(
-        self,
-        telegram_id: int,
-        status: str | None = None,
-        auto_renew: bool | None = None,
-    ):
-        """Cancelled / failed renewals keep the paid window until it runs out."""
-        sets, args = [], []
-        if status is not None:
-            sets.append("status = ?")
-            args.append(status)
-        if auto_renew is not None:
-            sets.append("auto_renew = ?")
-            args.append(1 if auto_renew else 0)
-        if not sets:
-            return
-        sets.append("updated_ts = ?")
-        args.append(_now())
-        args.append(telegram_id)
-        with self._lock, self._connect() as conn:
-            conn.execute(
-                f"UPDATE subscriptions SET {', '.join(sets)} WHERE telegram_id = ?", args
-            )
-
-    def revoke_subscription(self, telegram_id: int, status: str = "revoked") -> bool:
-        """Cut access now (refund or abuse), and stop any renewal."""
-        now = _now()
-        with self._lock, self._connect() as conn:
-            cur = conn.execute(
-                "UPDATE subscriptions SET status = ?, auto_renew = 0, expires_ts = ?,"
-                " updated_ts = ? WHERE telegram_id = ?",
-                (status, now, now, telegram_id),
-            )
-            conn.execute(
-                "UPDATE users SET plan = 'free', plan_expires_at = NULL WHERE telegram_id = ?",
-                (telegram_id,),
-            )
-        return cur.rowcount >= 0
-
-    def record_payment(
-        self,
-        telegram_id: int,
-        kind: str,
-        stars: int,
-        charge_id: str | None = None,
-        provider_charge_id: str | None = None,
-        payload: str | None = None,
-        expires_ts: str | None = None,
-        note: str | None = None,
-    ):
-        with self._lock, self._connect() as conn:
-            conn.execute(
-                "INSERT INTO payments (telegram_id, ts, kind, stars, charge_id,"
-                " provider_charge_id, payload, expires_ts, note)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    telegram_id,
-                    _now(),
-                    kind,
-                    stars,
-                    charge_id,
-                    provider_charge_id,
-                    payload,
-                    expires_ts,
-                    note,
-                ),
-            )
-
-    def last_payment(self, telegram_id: int) -> dict | None:
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT * FROM payments WHERE telegram_id = ? AND kind LIKE 'subscription%'"
-                " ORDER BY id DESC LIMIT 1",
-                (telegram_id,),
-            ).fetchone()
-        return dict(row) if row else None
-
-    def subscriptions_live(self, limit: int = 50) -> list[dict]:
-        """Subscribers whose paid window is still open, longest first."""
-        with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT s.*, u.username FROM subscriptions s"
-                " LEFT JOIN users u ON u.telegram_id = s.telegram_id"
-                " WHERE s.expires_ts > ? ORDER BY s.expires_ts DESC LIMIT ?",
-                (_now(), limit),
-            ).fetchall()
-        return [dict(r) for r in rows]
-
-    def stars_totals(self) -> dict:
-        """Stars received, this calendar month and ever (refunds subtracted)."""
-        month = datetime.now(timezone.utc).strftime("%Y-%m")
-        with self._connect() as conn:
-            total = conn.execute(
-                "SELECT COALESCE(SUM(stars), 0) AS n FROM payments WHERE kind LIKE 'subscription%'"
-            ).fetchone()["n"]
-            this_month = conn.execute(
-                "SELECT COALESCE(SUM(stars), 0) AS n FROM payments"
-                " WHERE kind LIKE 'subscription%' AND ts LIKE ?",
-                (month + "%",),
-            ).fetchone()["n"]
-            refunded = conn.execute(
-                "SELECT COALESCE(SUM(-stars), 0) AS n FROM payments WHERE kind = 'refund'"
-            ).fetchone()["n"]
-            subscribers = conn.execute(
-                "SELECT COUNT(*) AS n FROM subscriptions WHERE expires_ts > ?", (_now(),)
-            ).fetchone()["n"]
-        return {
-            "stars_total": int(total) - int(refunded),
-            "stars_month": int(this_month) - int(refunded),
-            "subscribers": int(subscribers),
-        }
-
     # -- admin views ------------------------------------------------------
     def admin_stats(self) -> dict:
         day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
@@ -534,7 +319,7 @@ class Store:
                 "SELECT COUNT(*) AS n FROM users WHERE access_until IS NOT NULL AND access_until > ?",
                 (datetime.now(timezone.utc).isoformat(timespec="seconds"),),
             ).fetchone()["n"]
-        stats = {
+        return {
             "users": int(users),
             "downloads_total": int(dl_total),
             "downloads_today": int(dl_today),
@@ -542,8 +327,6 @@ class Store:
             "unlocks_today": int(unlocks_today),
             "unlocked_now": int(active),
         }
-        stats.update(self.stars_totals())
-        return stats
 
     def admin_recent_users(self, limit: int = 10) -> list[dict]:
         with self._connect() as conn:

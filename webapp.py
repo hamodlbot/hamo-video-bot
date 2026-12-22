@@ -286,9 +286,8 @@ OFF_PAGE = """<!doctype html>
 h1{font-size:19px;margin:0 0 10px}p{line-height:1.7;color:var(--tg-theme-hint-color,#555)}</style>
 </head><body>
 <h1>الإعلانات مقفولة دلوقتي</h1>
-<p>مفيش إعلانات في البوت خالص.</p>
-<p>الحصة المجانية 3 تحميلات في اليوم بجودة 720p، والاشتراك بيفتح تحميلات غير محدودة.</p>
-<p>ارجع للشات وابعت /subscribe أو ابعت اللينك على طول.</p>
+<p>البوت شغال من غير أي إعلان، وكل التحميلات مفتوحة.</p>
+<p>ابعت اللينك في الشات وهينزّل عادي.</p>
 <script>if(window.Telegram&&Telegram.WebApp){Telegram.WebApp.ready();Telegram.WebApp.expand();}</script>
 </body></html>"""
 

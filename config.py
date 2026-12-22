@@ -139,32 +139,3 @@ INITDATA_MAX_AGE_SEC = _int("INITDATA_MAX_AGE_SEC", 600)
 
 # Telegram ids allowed to see /admin. Defaults to the bot's allowlist.
 ADMIN_IDS = _ids("ADMIN_IDS") or ALLOWED_IDS
-
-# --- public mode -----------------------------------------------------------
-# Off: only ALLOWED_USER_IDS (or the paired owner) may use the bot.
-# On:  anyone may use it, on the free tier, and can subscribe for more.
-# Turning this on is the difference between a private bot and a product.
-PUBLIC_MODE = os.environ.get("PUBLIC_MODE", "").strip().lower() in ("1", "true", "yes")
-
-# --- Telegram Stars subscription (the earning path) -----------------------
-# 30 days of unlimited access, priced in Telegram Stars. Telegram pays the bot
-# owner 0.013 USD of rewards per Star (Bot Platform Developer ToS 6.2.4), so
-# 250 Stars nets about 3.25 USD and 31 subscribers make about 100 USD a month.
-SUB_PRICE_STARS = _int("SUB_PRICE_STARS", 250)
-# The Bot API only accepts 2592000 seconds (30 days) as a subscription period.
-SUB_PERIOD_SEC = 2592000
-SUB_DAYS = 30
-SUB_PLAN = "pro"
-# Telegram refuses a subscription priced above 10000 Stars.
-SUB_MAX_STARS = 10000
-if SUB_PRICE_STARS < 1:
-    SUB_PRICE_STARS = 1
-if SUB_PRICE_STARS > SUB_MAX_STARS:
-    SUB_PRICE_STARS = SUB_MAX_STARS
-# A subscription is "pro": no daily cap and the full height ladder.
-PLAN_DAILY_LIMIT[SUB_PLAN] = 0
-SUB_MAX_HEIGHT = _int("SUB_MAX_HEIGHT", 4320)
-# Times shown to users (subscription expiry) are rendered in this zone.
-DISPLAY_TZ = os.environ.get("DISPLAY_TZ", "Africa/Cairo").strip() or "Africa/Cairo"
-# Shown by /paysupport so a paying user knows who to ask.
-OWNER_USERNAME = os.environ.get("OWNER_USERNAME", "lwcv1").strip().lstrip("@")
