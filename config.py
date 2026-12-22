@@ -116,8 +116,10 @@ if AD_GATE_MODE not in AD_GATE_MODES:
     AD_GATE_MODE = "every_3_from_start"
 
 # Downloads bought by one completed ad, and the pause between two ads so the
-# same person cannot farm the slot.
-AD_CREDITS_PER_AD = _int("AD_CREDITS_PER_AD", 3)
+# same person cannot farm the slot. A new user starts with this many free
+# downloads, so in every_3_from_start mode the first ad lands on download
+# AD_CREDITS_PER_AD + 1 (10 by default), then one ad per AD_CREDITS_PER_AD.
+AD_CREDITS_PER_AD = _int("AD_CREDITS_PER_AD", 10)
 AD_CREDITS_COOLDOWN_SEC = _int("AD_CREDITS_COOLDOWN_SEC", 60)
 
 # --- mini app (the unlock page) -------------------------------------------

@@ -15,6 +15,8 @@ import sqlite3
 import threading
 from datetime import datetime, timedelta, timezone
 
+import config
+
 log = logging.getLogger(__name__)
 
 SCHEMA = """
@@ -106,9 +108,16 @@ class Store:
             ).fetchone()
             if row is None:
                 conn.execute(
-                    "INSERT INTO users (telegram_id, username, first_seen, last_seen, plan)"
-                    " VALUES (?, ?, ?, ?, ?)",
-                    (telegram_id, username, _now(), _now(), default_plan),
+                    "INSERT INTO users (telegram_id, username, first_seen, last_seen, plan,"
+                    " ad_credits) VALUES (?, ?, ?, ?, ?, ?)",
+                    (
+                        telegram_id,
+                        username,
+                        _now(),
+                        _now(),
+                        default_plan,
+                        max(0, config.AD_CREDITS_PER_AD),
+                    ),
                 )
             else:
                 conn.execute(

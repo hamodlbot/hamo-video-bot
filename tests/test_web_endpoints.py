@@ -100,7 +100,9 @@ def main():
     status, body = call(base, "/api/unlock/complete", {"init_data": init_data(), "session": token})
     check("completion accepted", status == 200 and json.loads(body)["ok"] is True, f"{status} {body[:80]}")
     check("bot told the user", any("تم" in text for _, text in fake.sent), str(fake.sent))
-    check("credits granted", st.ad_credits(UID) == config.AD_CREDITS_PER_AD, str(st.ad_credits(UID)))
+    # The user starts with AD_CREDITS_PER_AD free credits, so one completed ad
+    # leaves exactly that many more in the purse.
+    check("credits granted", st.ad_credits(UID) == 2 * config.AD_CREDITS_PER_AD, str(st.ad_credits(UID)))
 
     status, body = call(base, "/api/unlock/complete", {"init_data": init_data(), "session": token})
     check("replay refused", status == 403, f"{status} {body[:80]}")

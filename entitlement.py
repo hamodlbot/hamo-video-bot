@@ -88,6 +88,11 @@ def gate_status(user: dict | None, used_today: int) -> dict:
     out = dict(st)
     out["mode"] = mode
     out["credits"] = credits
+    uid = (user or {}).get("telegram_id")
+    if uid is not None and int(uid) in config.ADMIN_IDS:
+        # The owner tests the bot without ever hitting an ad wall.
+        out.update(needs_ad=False, can_download=True, can_unlock=False)
+        return out
     if mode == "off":
         out.update(needs_ad=False, can_download=True, limit=0, remaining=10 ** 6, can_unlock=False)
     elif mode == "free_first_3":

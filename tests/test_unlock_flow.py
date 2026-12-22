@@ -57,6 +57,7 @@ def rewind_start(st, token, seconds):
 def run():
     failures = []
     config.AD_GATE_MODE = "free_first_3"  # the mode these first checks describe
+    config.AD_CREDITS_PER_AD = 3  # these checks describe the 3-credit shape
 
     def check(name, cond, detail=""):
         print(("PASS " if cond else "FAIL ") + name + (f" — {detail}" if detail and not cond else ""))
@@ -150,6 +151,10 @@ def run():
     # --- gate modes ------------------------------------------------------
     config.AD_GATE_MODE = "every_3_from_start"
     st5 = fresh_store()
+    # A new user now starts with AD_CREDITS_PER_AD free downloads, so the
+    # "out of credits" checks below start from an empty purse.
+    for _ in range(st5.ad_credits(UID)):
+        st5.consume_ad_credit(UID)
     st5.touch_user(UID, "tester", "free")
     check("mode: no credits means an ad", entitlement.check(st5.get_user(UID), 0)[0] is False)
     tok = "s-gate"
