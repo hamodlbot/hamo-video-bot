@@ -97,7 +97,7 @@ BOT_VERSION = "1.0.0"
 # --- free tier and rewarded-ad unlock --------------------------------------
 # Free tier: this many downloads a day, capped at FREE_MAX_HEIGHT pixels.
 FREE_DAILY_LIMIT = _int("FREE_DAILY_LIMIT", 3)
-FREE_MAX_HEIGHT = _int("FREE_MAX_HEIGHT", 720)
+FREE_MAX_HEIGHT = _int("FREE_MAX_HEIGHT", 1080)
 # Watching one rewarded ad adds this many downloads for UNLOCK_HOURS hours.
 UNLOCK_BONUS_DOWNLOADS = _int("UNLOCK_BONUS_DOWNLOADS", 3)
 # The free plan's daily allowance is the free tier, not "unlimited".
