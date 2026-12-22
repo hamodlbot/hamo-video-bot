@@ -66,7 +66,7 @@ def run():
 
     # --- entitlement -----------------------------------------------------
     check("free limit is 3", entitlement.status(None, 0)["limit"] == 3)
-    check("720p cap", entitlement.status(None, 0)["max_height"] == 720)
+    check("1080p cap", entitlement.status(None, 0)["max_height"] == config.FREE_MAX_HEIGHT)
     check("third download allowed", entitlement.check(None, 2)[0] is True)
     check("fourth download blocked", entitlement.check(None, 3)[0] is False)
     unlocked = {"plan": "free", "access_until": (datetime.now(timezone.utc) + timedelta(hours=2)).isoformat()}

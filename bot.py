@@ -464,6 +464,13 @@ class Bot:
 
             target = config.SAFE_TARGET_MB * 1024 * 1024
             chosen = height or downloader.plan_height(info, target)
+            link_job = None
+            if mode == "video" and config.LINK_ENABLED and not height:
+                link_job = self._plan_link(chat_id, uid, info, cap)
+                if link_job == "wait":
+                    return
+                if link_job:
+                    chosen = link_job["height"]
             with self.slots:
                 path, info, used_height = self._download_with_fallbacks(
                     chat_id, uid, url, info, chosen, mode, progress_id, state, workdir
@@ -471,6 +478,14 @@ class Bot:
 
             size = os.path.getsize(path)
             if mode == "video" and size > config.MAX_UPLOAD_MB * 1024 * 1024:
+                if config.LINK_ENABLED and self._deliver_link(chat_id, uid, path, info, used_height, size):
+                    self._quiet(self.tg.call, "deleteMessage", {"chat_id": chat_id, "message_id": progress_id})
+                    self.store.add_usage(uid, size)
+                    self.store.log_download(uid, url, site_of(url), True, size, time.time() - started, used_height)
+                    if config.AD_GATE_MODE == "every_3_from_start":
+                        self.store.consume_ad_credit(uid)
+                    path = None
+                    return
                 self._offer_choices(chat_id, progress_id, url, size, used_height, info)
                 self.store.log_download(uid, url, site_of(url), False, size, time.time() - started, used_height, "too_big")
                 os.remove(path)
@@ -500,6 +515,69 @@ class Bot:
                 except OSError:  # Windows can still hold the handle for a moment
                     pass
             shutil.rmtree(workdir, ignore_errors=True)
+
+    # -- one-time download links (over Telegram's 50 MB cap) --------------
+    def _plan_link(self, chat_id: int, uid: int, info: dict, cap: int):
+        """Decide whether this job should end in a link instead of the chat.
+
+        Returns a dict when the link path is worth it, "wait" when the user was
+        already told to wait, or None to carry on with the normal chat upload.
+        """
+        if not config.LINK_ENABLED:
+            return None
+        best = 0
+        for fmt in info.get("formats") or []:
+            h = fmt.get("height") or 0
+            if fmt.get("vcodec") not in (None, "none") and h > best:
+                best = h
+        best = min(best or cap, config.LINK_MAX_HEIGHT, cap)
+        chat_height = downloader.plan_height(info, config.SAFE_TARGET_MB * 1024 * 1024)
+        if chat_height >= best:
+            return None  # the whole thing fits in the chat at the best quality
+        estimate = downloader.estimate_size(info, best) or 0
+        active = self.store.active_link_files()
+        if len(active) >= config.LINK_MAX_ACTIVE:
+            self._quiet(self.tg.send_message, chat_id, strings.LINK_BUSY)
+            return "wait"
+        free = shutil.disk_usage(config.DATA_DIR).free
+        need = estimate + config.LINK_MIN_FREE_MB * 1024 * 1024
+        if free < need:
+            self._quiet(self.tg.send_message, chat_id, strings.LINK_NO_SPACE)
+            return "wait"
+        return {"height": best, "estimate": estimate}
+
+    def _deliver_link(self, chat_id: int, uid: int, path: str, info: dict, height: int, size: int) -> bool:
+        """Park the file on the volume and hand back a one-time link."""
+        token = secrets.token_urlsafe(16)
+        title = info.get("title") or "video"
+        filename = downloader.safe_filename(title) + ".mp4"
+        folder = os.path.join(config.LINK_DIR, token)
+        try:
+            os.makedirs(folder, exist_ok=True)
+            target = os.path.join(folder, filename)
+            shutil.move(path, target)
+        except OSError as exc:
+            log.warning("could not park the file for a link: %s", exc)
+            self._quiet(self.tg.send_message, chat_id, strings.LINK_FAILED)
+            return False
+        self.store.create_link_file(
+            token, uid, target, filename, size, height, config.LINK_TTL_SEC
+        )
+        url = f"{config.PUBLIC_URL}/d/{token}"
+        if not config.PUBLIC_URL:
+            self._quiet(self.tg.send_message, chat_id, strings.LINK_FAILED)
+            return False
+        body = strings.LINK_READY.format(
+            title=title[:80],
+            height=height,
+            size=downloader.human_size(size),
+            limit=config.MAX_UPLOAD_MB,
+            minutes=max(1, config.LINK_TTL_SEC // 60),
+            url=url,
+        )
+        self._quiet(self.tg.send_message, chat_id, body)
+        log.info("link %s for %s: %s at %sp (%s)", token[:8], uid, downloader.human_size(size), height, url)
+        return True
 
     def _download_with_fallbacks(self, chat_id, uid, url, info, chosen, mode, progress_id, state, workdir):
         # Never spend more than three downloads chasing a size that fits.
@@ -716,6 +794,8 @@ class AppHandler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path in ("/health", "/"):
             return self._send(200, "ok")
+        if path.startswith("/d/"):
+            return self._serve_link(path[3:])
         if path == "/unlock":
             return self._send(
                 200,
@@ -793,8 +873,51 @@ class AppHandler(BaseHTTPRequestHandler):
         except TelegramError as exc:
             log.warning("could not send unlock confirmation: %s", exc)
 
+    def _serve_link(self, token: str):
+        """One-time download: the first successful fetch wins, then it is gone."""
+        row = WEB["store"].claim_link_file(token)
+        if not row:
+            return self._send(410, strings.LINK_GONE)
+        file_path = row["path"]
+        if not os.path.exists(file_path):
+            WEB["store"].delete_link_file(token)
+            return self._send(404, strings.LINK_GONE)
+        size = os.path.getsize(file_path)
+        name = os.path.basename(file_path).replace('"', "")
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Content-Length", str(size))
+            self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+            self.end_headers()
+            if self.command != "HEAD":
+                with open(file_path, "rb") as handle:
+                    while True:
+                        chunk = handle.read(256 * 1024)
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            log.warning("link %s download interrupted", token[:8])
+            return
+        finally:
+            shutil.rmtree(os.path.dirname(file_path), ignore_errors=True)
+            WEB["store"].delete_link_file(token)
+            log.info("link %s served and deleted", token[:8])
+
     def log_message(self, *_args):
         return
+
+
+def sweep_links(store: Store):
+    """Delete links whose time ran out, and their files."""
+    try:
+        for row in store.expired_link_files():
+            shutil.rmtree(os.path.dirname(row["path"]), ignore_errors=True)
+            store.delete_link_file(row["token"])
+            log.info("swept link %s", row["token"][:8])
+    except Exception:
+        log.exception("link sweep failed")
 
 
 def start_web_server(store: Store, tg: Telegram):
@@ -807,6 +930,16 @@ def start_web_server(store: Store, tg: Telegram):
         return
     thread = threading.Thread(target=httpd.serve_forever, name="web", daemon=True)
     thread.start()
+
+    def sweep_forever():
+        while True:
+            time.sleep(300)
+            try:
+                sweep_links(store)
+            except Exception:
+                log.exception("link sweeper crashed")
+
+    threading.Thread(target=sweep_forever, name="links", daemon=True).start()
     log.info("health endpoint listening on %s:%s", config.HEALTH_HOST, config.PORT)
 
 

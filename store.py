@@ -73,6 +73,20 @@ CREATE TABLE IF NOT EXISTS kv (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS link_files (
+    token       TEXT PRIMARY KEY,
+    telegram_id INTEGER NOT NULL,
+    path        TEXT NOT NULL,
+    filename    TEXT NOT NULL,
+    size        INTEGER NOT NULL DEFAULT 0,
+    height      INTEGER,
+    created_ts  TEXT NOT NULL,
+    expires_ts  TEXT NOT NULL,
+    used_ts     TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_link_files_expires ON link_files (expires_ts);
 """
 
 
@@ -311,6 +325,85 @@ class Store:
                 (telegram_id,),
             ).fetchone()
         return dict(row) if row else None
+
+    # -- one-time download links (files over Telegram's 50 MB cap) --------
+    def create_link_file(
+        self,
+        token: str,
+        telegram_id: int,
+        path: str,
+        filename: str,
+        size: int,
+        height: int | None,
+        ttl_sec: int,
+    ) -> dict:
+        now = datetime.now(timezone.utc)
+        expires = now + timedelta(seconds=ttl_sec)
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "INSERT INTO link_files (token, telegram_id, path, filename, size, height,"
+                " created_ts, expires_ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    token,
+                    telegram_id,
+                    path,
+                    filename,
+                    size,
+                    height,
+                    now.isoformat(timespec="seconds"),
+                    expires.isoformat(timespec="seconds"),
+                ),
+            )
+        return self.get_link_file(token) or {}
+
+    def get_link_file(self, token: str) -> dict | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM link_files WHERE token = ?", (token,)
+            ).fetchone()
+        return dict(row) if row else None
+
+    def claim_link_file(self, token: str) -> dict | None:
+        """Mark a live link as used, once. None when expired, used or unknown."""
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM link_files WHERE token = ?", (token,)
+            ).fetchone()
+            if not row:
+                return None
+            if row["used_ts"]:
+                return None
+            if row["expires_ts"] <= now:
+                return None
+            cur = conn.execute(
+                "UPDATE link_files SET used_ts = ? WHERE token = ? AND used_ts IS NULL",
+                (now, token),
+            )
+            if cur.rowcount != 1:
+                return None
+        return dict(row)
+
+    def active_link_files(self) -> list[dict]:
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM link_files WHERE used_ts IS NULL AND expires_ts > ?", (now,)
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def expired_link_files(self) -> list[dict]:
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM link_files WHERE used_ts IS NOT NULL OR expires_ts <= ?",
+                (now,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def delete_link_file(self, token: str):
+        with self._lock, self._connect() as conn:
+            conn.execute("DELETE FROM link_files WHERE token = ?", (token,))
 
     # -- admin views ------------------------------------------------------
     def admin_stats(self) -> dict:

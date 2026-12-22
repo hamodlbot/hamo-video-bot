@@ -51,6 +51,17 @@ DB_PATH = os.path.join(DATA_DIR, "bot.db")
 
 # Telegram's hard cap for files a bot uploads is 50 MB.
 MAX_UPLOAD_MB = _int("MAX_UPLOAD_MB", 50)
+# Over that cap the bot hands out a one-time download link from its own web
+# server instead of shrinking the video.
+LINK_ENABLED = os.environ.get("LINK_ENABLED", "1").strip().lower() in ("1", "true", "yes")
+LINK_DIR = os.path.join(DATA_DIR, "links")
+LINK_TTL_SEC = _int("LINK_TTL_SEC", 1800)
+# Above the cap there is no reason to stay at 1080p, so the link path asks for
+# the best the source offers up to this height (4K), merged without re-encode.
+LINK_MAX_HEIGHT = _int("LINK_MAX_HEIGHT", 2160)
+# One big file on the volume at a time, and never fill the disk.
+LINK_MAX_ACTIVE = _int("LINK_MAX_ACTIVE", 1)
+LINK_MIN_FREE_MB = _int("LINK_MIN_FREE_MB", 60)
 # What we aim for, so the upload does not fail at the last second.
 SAFE_TARGET_MB = _int("SAFE_TARGET_MB", 46)
 # Refuse absurdly long videos (2 hours by default).
