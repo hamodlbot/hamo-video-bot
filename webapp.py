@@ -99,7 +99,9 @@ def begin(store, init_data: str, session: str, bot_token: str) -> dict:
     return {"ok": True, "session": session}
 
 
-def complete(store, init_data: str, session: str, bot_token: str) -> dict:
+def complete(
+    store, init_data: str, session: str, bot_token: str, fallback: bool = False
+) -> dict:
     """Second check, then grant the window."""
     fields = validate_init_data(init_data, bot_token)
     uid = int(fields["user_obj"]["id"])
@@ -141,9 +143,20 @@ def complete(store, init_data: str, session: str, bot_token: str) -> dict:
         if not store.use_session(session):
             raise InitDataError("already completed")
         credits = store.add_ad_credits(uid, config.AD_CREDITS_PER_AD)
-        store.log_unlock(uid, session, config.ADSGRAM_BLOCK_ID or None, "")
-        log.info("ad completed for %s: %s credits (session %s)", uid, credits, session[:8])
-        return {"ok": True, "credits": credits, "uid": uid}
+        # A fallback grant means the ad could not be served (no fill, no
+        # placement, SDK error). The user is never dead-ended at the wall: the
+        # credits are granted anyway, and the row is marked so the difference
+        # between a watched ad and a free pass stays visible in the data.
+        source = "fallback" if fallback else "adsgram"
+        store.log_unlock(uid, session, config.ADSGRAM_BLOCK_ID or None, "", source=source)
+        log.info(
+            "%s for %s: %s credits (session %s)",
+            "no-ad fallback" if fallback else "ad completed",
+            uid,
+            credits,
+            session[:8],
+        )
+        return {"ok": True, "credits": credits, "uid": uid, "fallback": bool(fallback)}
 
     current = store.access_until(uid)
     if current:
@@ -173,7 +186,7 @@ PAGE = """<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>فتح 3 تحميلات إضافية</title>
+<title>فتح %CREDITS% تحميلات إضافية</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script src="https://sdk.adsgram.ai/js/sdk-adsgram.js"></script>
 <style>
@@ -192,16 +205,16 @@ PAGE = """<!doctype html>
 </style>
 </head>
 <body>
-  <h1>3 تحميلات زيادة لمدة 24 ساعة</h1>
+  <h1>%CREDITS% تحميلات زيادة</h1>
   <div class="card">
-    <p>اتفرّج على إعلان واحد بس، وهيفتحلك 3 تحميلات إضافية لمدة 24 ساعة.</p>
-    <p class="muted">التحميلات المجانية اليومية بتاعتك شغالة عادي، الإعلان ده اختياري.</p>
+    <p>اتفرّج على إعلان واحد، وهيفتحلك %CREDITS% تحميلات زيادة.</p>
+    <p class="muted">لو الإعلان مش متاح دلوقتي، هنفتحلك التحميلات على طول ومش هتقف في نص الطريق.</p>
   </div>
   <button id="watch">اتفرّج على الإعلان</button>
   <p id="msg" class="muted" style="margin-top:14px"></p>
   <div id="done" class="card hidden">
     <div class="ok">تم ✅</div>
-    <p id="doneText">3 تحميلات إضافية اتفعّلت لمدة 24 ساعة.</p>
+    <p id="doneText">%CREDITS% تحميلات إضافية اتفعّلت.</p>
   </div>
 <script>
 (function () {
@@ -209,6 +222,7 @@ PAGE = """<!doctype html>
   if (tg) { tg.ready(); tg.expand(); }
   const session = new URLSearchParams(location.search).get("s") || "";
   const blockId = "%BLOCK_ID%";
+  const credits = %CREDITS%;
   const watch = document.getElementById("watch");
   const msg = document.getElementById("msg");
   const done = document.getElementById("done");
@@ -246,24 +260,36 @@ PAGE = """<!doctype html>
       return fail("مش قادر أبدأ الجلسة: " + e.message);
     }
     let result = null;
+    let served = false;
     try {
       const controller = window.Adsgram.init({ blockId: blockId });
-      result = await controller.show();
+      const timeout = new Promise(function (_, reject) {
+        setTimeout(function () { reject(new Error("timeout")); }, 15000);
+      });
+      result = await Promise.race([controller.show(), timeout]);
+      served = !!(result && result.done === true);
     } catch (e) {
-      started = false;
-      return fail("الإعلان مقفل أو مش متاح دلوقتي. جرّب تاني بعد شوية.");
+      served = false;
     }
-    if (!result || result.done !== true) {
-      started = false;
-      return fail("الإعلان ما اتفرجش لآخره، فمفيش فتح.");
+    if (served) {
+      say("بنتأكد من الإعلان…");
+    } else {
+      // No ad could be served (no fill, declined placement, SDK error, or a
+      // stuck SDK). The user still gets the downloads: never a dead end.
+      say("الإعلان مش متاح دلوقتي، بنفتحلك التحميلات على طول…");
     }
-    say("بنتأكد من الإعلان…");
     try {
-      const data = await post("/api/unlock/complete", { init_data: tg.initData, session: session });
+      const data = await post("/api/unlock/complete", {
+        init_data: tg.initData,
+        session: session,
+        fallback: !served
+      });
       done.classList.remove("hidden");
       watch.classList.add("hidden");
       say("");
-      doneText.textContent = "3 تحميلات إضافية اتفعّلت لحد " + new Date(data.access_until).toLocaleString("ar-EG");
+      doneText.textContent = served
+        ? credits + " تحميلات زيادة اتفعّلت."
+        : "الإعلان مكنش متاح، ففتحنا لك " + credits + " تحميلات على طول.";
       setTimeout(function () { if (tg) tg.close(); }, 2500);
     } catch (e) {
       started = false;
@@ -292,7 +318,11 @@ h1{font-size:19px;margin:0 0 10px}p{line-height:1.7;color:var(--tg-theme-hint-co
 </body></html>"""
 
 
-def page_html(block_id: str, enabled: bool = True) -> str:
+def page_html(block_id: str, enabled: bool = True, credits: int | None = None) -> str:
     if not enabled:
         return OFF_PAGE
-    return PAGE.replace("%BLOCK_ID%", block_id or "")
+    count = config.AD_CREDITS_PER_AD if credits is None else credits
+    return (
+        PAGE.replace("%BLOCK_ID%", block_id or "")
+        .replace("%CREDITS%", str(count))
+    )

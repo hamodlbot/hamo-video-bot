@@ -719,7 +719,11 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/unlock":
             return self._send(
                 200,
-                webapp.page_html(config.ADSGRAM_BLOCK_ID, enabled=config.AD_GATE_MODE != "off"),
+                webapp.page_html(
+                    config.ADSGRAM_BLOCK_ID,
+                    enabled=config.AD_GATE_MODE != "off",
+                    credits=config.AD_CREDITS_PER_AD,
+                ),
                 "text/html; charset=utf-8",
             )
         return self._send(404, "not found")
@@ -743,10 +747,16 @@ class AppHandler(BaseHTTPRequestHandler):
                 result = webapp.begin(WEB["store"], init_data, session, config.BOT_TOKEN)
                 return self._send(200, json.dumps(result), "application/json")
             if path == "/api/unlock/complete":
-                result = webapp.complete(WEB["store"], init_data, session, config.BOT_TOKEN)
+                result = webapp.complete(
+                    WEB["store"],
+                    init_data,
+                    session,
+                    config.BOT_TOKEN,
+                    fallback=bool(body.get("fallback")),
+                )
                 self._notify(result)
                 payload = {"ok": True}
-                for key in ("access_until", "credits"):
+                for key in ("access_until", "credits", "fallback"):
                     if key in result:
                         payload[key] = result[key]
                 return self._send(200, json.dumps(payload), "application/json")

@@ -107,6 +107,26 @@ def main():
     status, body = call(base, "/api/unlock/complete", {"init_data": init_data(), "session": token})
     check("replay refused", status == 403, f"{status} {body[:80]}")
 
+    # No ad could be served (declined placement, no fill, stuck SDK): the page
+    # posts fallback=true and the user still gets the credits, never a dead end.
+    st.set_kv("cooldown_bypass_for_test", "1")
+    before = st.ad_credits(UID)
+    st.create_session(UID, "tok-fb", config.UNLOCK_SESSION_TTL_SEC)
+    call(base, "/api/unlock/start", {"init_data": init_data(), "session": "tok-fb"})
+    with st._connect() as conn:  # noqa: SLF001
+        conn.execute(
+            "UPDATE unlock_sessions SET started_ts = ? WHERE token = ?",
+            ((datetime.now(timezone.utc) - timedelta(seconds=30)).isoformat(timespec="seconds"), "tok-fb"),
+        )
+    config.AD_CREDITS_COOLDOWN_SEC = 0
+    status, body = call(
+        base, "/api/unlock/complete", {"init_data": init_data(), "session": "tok-fb", "fallback": True}
+    )
+    check("no-ad fallback still grants", status == 200 and json.loads(body).get("fallback") is True, f"{status} {body[:80]}")
+    check("fallback credits landed", st.ad_credits(UID) == before + config.AD_CREDITS_PER_AD, str(st.ad_credits(UID)))
+    last = st.last_unlock(UID)
+    check("fallback is marked in the data", (last or {}).get("source") == "fallback", str(last))
+
     st.create_session(UID, "tok-bad", config.UNLOCK_SESSION_TTL_SEC)
     status, body = call(base, "/api/unlock/start", {"init_data": init_data(age=999), "session": "tok-bad"})
     check("stale initData refused", status == 403, f"{status} {body[:80]}")

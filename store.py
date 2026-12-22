@@ -284,12 +284,13 @@ class Store:
         session_token: str,
         ad_block: str | None,
         access_until: str,
+        source: str = "adsgram",
     ):
         with self._lock, self._connect() as conn:
             conn.execute(
                 "INSERT INTO unlocks (telegram_id, ts, source, session_token, ad_block, access_until)"
-                " VALUES (?, ?, 'adsgram', ?, ?, ?)",
-                (telegram_id, _now(), session_token, ad_block, access_until),
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (telegram_id, _now(), source, session_token, ad_block, access_until),
             )
 
     def unlock_count_today(self, telegram_id: int | None = None) -> int:
