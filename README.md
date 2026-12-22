@@ -69,3 +69,7 @@ What would change if it were ever turned on:
 
 Tests for it live in `tests/test_subscription.py` (41 checks) and pass; they
 touch no network.
+
+**Status after the revert:** the subscription work is no longer on `main` - it
+lives in commit `011f977` (recoverable with `git revert` of this revert) and was
+never deployed. `main` carries only the public-mode switch below.

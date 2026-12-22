@@ -139,3 +139,8 @@ INITDATA_MAX_AGE_SEC = _int("INITDATA_MAX_AGE_SEC", 600)
 
 # Telegram ids allowed to see /admin. Defaults to the bot's allowlist.
 ADMIN_IDS = _ids("ADMIN_IDS") or ALLOWED_IDS
+
+# --- public mode -----------------------------------------------------------
+# On: anyone who finds the bot may use it. The owner keeps the admin commands
+# and the allowlist stays in place for /admin, but it no longer gates access.
+PUBLIC_MODE = os.environ.get("PUBLIC_MODE", "").strip().lower() in ("1", "true", "yes")

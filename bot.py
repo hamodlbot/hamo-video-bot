@@ -82,6 +82,9 @@ class Bot:
         printed in the terminal, every message is ignored completely - no
         reply at all, so a stranger cannot even learn that the bot exists.
         """
+        if config.PUBLIC_MODE:
+            # Open to anyone: the allowlist only decides who is an admin now.
+            return "ok"
         if config.ALLOWED_IDS:
             return "ok" if uid in config.ALLOWED_IDS else "refuse"
         owner = self.store.get_kv("owner_id")
@@ -835,7 +838,9 @@ def main() -> int:
     start_web_server(bot.store, tg)
     bot.register_menu_button()
 
-    if config.ALLOWED_IDS:
+    if config.PUBLIC_MODE:
+        who = f"public - anyone may use it (admins {sorted(config.ADMIN_IDS)})"
+    elif config.ALLOWED_IDS:
         who = f"allowlist {sorted(config.ALLOWED_IDS)}"
     elif config.PAIRING_MODE and not bot.store.get_kv("owner_id"):
         if not config.PAIRING_CODE:
